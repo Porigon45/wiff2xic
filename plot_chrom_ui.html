@@ -1,0 +1,996 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chromatogram SVG Builder</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --border: #d8e0ea;
+      --text: #16202a;
+      --muted: #5a6a7e;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --success: #15803d;
+      --danger: #dc2626;
+      --radius: 10px;
+      --shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+    }
+
+    .app {
+      display: grid;
+      grid-template-rows: auto 1fr;
+      height: 100vh;
+    }
+
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      box-shadow: var(--shadow);
+      z-index: 10;
+    }
+
+    .brand {
+      font-weight: 700;
+      font-size: 15px;
+      margin-right: 8px;
+      white-space: nowrap;
+      color: var(--accent);
+    }
+
+    .folder-bar {
+      display: flex;
+      flex: 1;
+      min-width: 320px;
+      gap: 6px;
+      align-items: center;
+    }
+
+    input[type="text"], input[type="number"], select {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 9px;
+      font-size: 13px;
+      background: #fff;
+      color: var(--text);
+      outline: none;
+    }
+    input[type="text"]:focus, input[type="number"]:focus, select:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
+    }
+
+    .folder-bar input {
+      flex: 1;
+    }
+
+    button {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 6px 11px;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    button:hover {
+      background: #eef2f7;
+    }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+    button.success {
+      background: var(--success);
+      border-color: var(--success);
+      color: #fff;
+    }
+    button.success:hover {
+      background: #166534;
+    }
+    button.small {
+      padding: 3px 7px;
+      font-size: 11.5px;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    main {
+      display: grid;
+      grid-template-columns: minmax(440px, 46%) 1fr;
+      gap: 14px;
+      padding: 14px;
+      overflow: hidden;
+    }
+
+    @media (max-width: 1000px) {
+      main {
+        grid-template-columns: 1fr;
+        overflow-y: auto;
+      }
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    .panel-header {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-alt);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .panel-title {
+      font-weight: 700;
+      font-size: 13.5px;
+    }
+
+    .left-controls {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .row label.inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .mode-group {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .mode-group label {
+      padding: 5px 10px;
+      cursor: pointer;
+      font-size: 12px;
+      background: #fff;
+      border-right: 1px solid var(--border);
+      user-select: none;
+    }
+    .mode-group label:last-child {
+      border-right: none;
+    }
+    .mode-group input {
+      display: none;
+    }
+    .mode-group label.active {
+      background: var(--accent);
+      color: #fff;
+      font-weight: 600;
+    }
+
+    .file-list-wrap {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 10px;
+    }
+
+    table.file-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    table.file-table th {
+      position: sticky;
+      top: 0;
+      background: var(--surface-alt);
+      text-align: left;
+      font-size: 11.5px;
+      color: var(--muted);
+      padding: 6px 5px;
+      border-bottom: 1px solid var(--border);
+      z-index: 2;
+    }
+    table.file-table td {
+      padding: 5px 5px;
+      border-bottom: 1px solid #eef2f6;
+      vertical-align: middle;
+    }
+    table.file-table tr.unselected {
+      opacity: 0.58;
+    }
+    table.file-table tr.dragging {
+      opacity: 0.35;
+      background: #dbeafe;
+    }
+    table.file-table tr.drag-over {
+      border-top: 2px solid var(--accent);
+    }
+
+    .drag-handle {
+      cursor: grab;
+      color: var(--muted);
+      padding: 0 4px;
+      user-select: none;
+      font-size: 14px;
+    }
+
+    .fname {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 12px;
+      word-break: break-all;
+    }
+
+    .label-input {
+      width: 100%;
+      min-width: 110px;
+      padding: 4px 6px !important;
+      font-size: 12px !important;
+    }
+
+    .color-cell {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+
+    .color-swatch {
+      width: 24px;
+      height: 24px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 0;
+      cursor: pointer;
+      background: transparent;
+    }
+
+    .auto-badge {
+      font-size: 10.5px;
+      padding: 2px 5px;
+      border-radius: 4px;
+      background: #eef2ff;
+      color: #3730a3;
+      border: 1px solid #c7d2fe;
+    }
+
+    .settings-grid {
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+      background: var(--surface-alt);
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+      gap: 8px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .field label {
+      font-size: 11px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .field input, .field select {
+      width: 100%;
+      padding: 4px 7px;
+      font-size: 12px;
+    }
+
+    .preview-stage {
+      flex: 1;
+      overflow: auto;
+      padding: 16px;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      background-color: #ffffff;
+    }
+    .preview-stage.checker {
+      background-image:
+        linear-gradient(45deg, #eceff4 25%, transparent 25%),
+        linear-gradient(-45deg, #eceff4 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #eceff4 75%),
+        linear-gradient(-45deg, transparent 75%, #eceff4 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+      background-color: #ffffff;
+    }
+
+    #previewContainer svg {
+      max-width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .placeholder {
+      color: var(--muted);
+      text-align: center;
+      padding: 48px 20px;
+      line-height: 1.8;
+    }
+
+    .export-bar {
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+      background: var(--surface-alt);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .export-bar .path-input {
+      flex: 1;
+      min-width: 180px;
+    }
+
+    .status-bar {
+      padding: 6px 14px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .status-error {
+      color: var(--danger);
+      font-weight: 600;
+    }
+    .status-ok {
+      color: var(--success);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand">Chromatogram SVG Builder</div>
+      <div class="folder-bar">
+        <input id="folderInput" type="text" placeholder="実験フォルダ または data フォルダのパス (例: D:\LCMS\261023)" />
+        <button id="browseBtn" type="button">フォルダ選択...</button>
+        <button id="loadBtn" type="button" class="primary">読み込み</button>
+      </div>
+    </header>
+
+    <main>
+      <!-- Left panel: file selection, overlay, colors, plot params -->
+      <section class="panel">
+        <div class="panel-header">
+          <span class="panel-title">ファイル選択・重ね合わせ設定</span>
+          <span id="folderSummary" style="font-size:11.5px; color:var(--muted);">未読み込み</span>
+        </div>
+
+        <div class="left-controls">
+          <div class="row">
+            <span style="font-size:12px; font-weight:600;">重ね合わせ:</span>
+            <div class="mode-group" id="overlayModeGroup">
+              <label><input type="radio" name="overlayMode" value="none" />重ねない</label>
+              <label class="active"><input type="radio" name="overlayMode" value="group" checked />ラベルで重ねる</label>
+              <label><input type="radio" name="overlayMode" value="all" />すべて重ねる</label>
+            </div>
+            <input id="allOverlayLabel" type="text" value="Overlay" placeholder="全体ラベル" style="width:110px; display:none;" />
+          </div>
+
+          <div class="row">
+            <input id="filterInput" type="text" placeholder="ファイル名で絞り込み (例: 330060)" style="flex:1; min-width:150px;" />
+            <button id="selectVisibleBtn" type="button" class="small">表示中を全選択</button>
+            <button id="clearVisibleBtn" type="button" class="small">全解除</button>
+            <button id="groupSampleBtn" type="button" class="small" title="末尾の -330060 等を除いた試料名でラベルを統一">試料名でグループ</button>
+            <button id="groupMzBtn" type="button" class="small" title="末尾の -330060 等 (m/z) でラベルを統一">m/zでグループ</button>
+            <button id="resetLabelsBtn" type="button" class="small">ラベル初期化</button>
+          </div>
+
+          <div class="row">
+            <button id="shuffleColorsBtn" type="button" class="small">未指定色を再ランダム</button>
+            <button id="clearColorsBtn" type="button" class="small">色指定を全て自動に戻す</button>
+            <label class="inline"><input id="singleBlackCheck" type="checkbox" />単一トレースは黒</label>
+            <label class="inline"><input id="showLegendCheck" type="checkbox" checked />重ね描き凡例を表示</label>
+          </div>
+        </div>
+
+        <div class="file-list-wrap">
+          <table class="file-table">
+            <thead>
+              <tr>
+                <th style="width:24px;"></th>
+                <th style="width:28px;"><input id="masterCheck" type="checkbox" title="全選択/解除" /></th>
+                <th>ファイル名</th>
+                <th style="width:32%;">ラベル / グループ</th>
+                <th style="width:116px;">色（未指定=自動）</th>
+                <th style="width:52px;">順序</th>
+              </tr>
+            </thead>
+            <tbody id="fileTableBody">
+              <tr>
+                <td colspan="6" class="placeholder">上の欄に実験フォルダまたは <code>data</code> フォルダを指定して「読み込み」を押してください。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="settings-grid">
+          <div class="field">
+            <label for="xminInput">tmin / xmin</label>
+            <input id="xminInput" type="number" step="any" placeholder="自動 (0)" />
+          </div>
+          <div class="field">
+            <label for="xmaxInput">tmax / xmax</label>
+            <input id="xmaxInput" type="number" step="any" placeholder="自動 (10)" />
+          </div>
+          <div class="field">
+            <label for="normalizeSelect">正規化</label>
+            <select id="normalizeSelect">
+              <option value="none">none (生強度)</option>
+              <option value="max">max (最大=1)</option>
+              <option value="area">area (面積=1)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="linewidthInput">線幅</label>
+            <input id="linewidthInput" type="number" step="0.2" min="0.2" value="2.0" />
+          </div>
+          <div class="field">
+            <label for="figwidthInput">幅 (inch)</label>
+            <input id="figwidthInput" type="number" step="0.5" min="3" max="30" value="9.0" />
+          </div>
+          <div class="field">
+            <label for="rowheightInput">1段の高さ (inch)</label>
+            <input id="rowheightInput" type="number" step="0.1" min="0.5" max="10" value="1.2" />
+          </div>
+          <div class="field">
+            <label for="decimateInput">間引き (N点ごと)</label>
+            <input id="decimateInput" type="number" step="1" min="1" value="1" />
+          </div>
+          <div class="field">
+            <label for="xlabelInput">X軸ラベル</label>
+            <input id="xlabelInput" type="text" placeholder="自動判定" />
+          </div>
+        </div>
+      </section>
+
+      <!-- Right panel: live preview & save controls -->
+      <section class="panel">
+        <div class="panel-header">
+          <span class="panel-title">出力前プレビュー（透過 SVG）</span>
+          <div class="row">
+            <label class="inline"><input id="checkerBgCheck" type="checkbox" checked />透過チェッカー背景</label>
+            <button id="refreshPreviewBtn" type="button" class="small">プレビュー更新</button>
+          </div>
+        </div>
+
+        <div id="previewStage" class="preview-stage checker">
+          <div id="previewContainer" class="placeholder">
+            フォルダを読み込んでファイルを選択すると、ここに SVG プレビューが表示されます。
+          </div>
+        </div>
+
+        <div class="export-bar">
+          <label style="font-size:12px; color:var(--muted);">保存先:</label>
+          <input id="svgDirInput" class="path-input" type="text" placeholder="出力先 svg フォルダ" />
+          <label style="font-size:12px; color:var(--muted);">ファイル名:</label>
+          <input id="outnameInput" type="text" value="chromatogram-sum" style="width:170px;" />
+          <span style="font-size:12px; color:var(--muted);">.svg</span>
+          <button id="saveSvgBtn" type="button" class="success">SVG を保存</button>
+          <button id="downloadSvgBtn" type="button">ダウンロード</button>
+          <button id="saveListBtn" type="button" title="現在の選択・ラベル・色を data\list.txt に保存">list.txt 保存</button>
+        </div>
+
+        <div class="status-bar">
+          <span id="statusText">準備完了</span>
+          <span id="metaText"></span>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const state = {
+      dataDir: "",
+      svgDir: "",
+      items: [],          // { file, selected, label, color }
+      resolvedColors: {}, // file -> rendered hex color
+      colorSeed: Math.floor(Math.random() * 1e9),
+      lastSvg: "",
+      previewTimer: null,
+      dragIndex: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function setStatus(text, kind = "") {
+      const el = $("statusText");
+      el.textContent = text;
+      el.className = kind === "error" ? "status-error" : kind === "ok" ? "status-ok" : "";
+    }
+
+    async function postJson(url, body) {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      return data;
+    }
+
+    function getOverlayMode() {
+      const checked = document.querySelector('input[name="overlayMode"]:checked');
+      return checked ? checked.value : "group";
+    }
+
+    function buildPlotPayload() {
+      return {
+        data_dir: state.dataDir,
+        svg_dir: $("svgDirInput").value.trim(),
+        outname: $("outnameInput").value.trim() || "chromatogram-sum",
+        overlay_mode: getOverlayMode(),
+        all_overlay_label: $("allOverlayLabel").value.trim() || "Overlay",
+        single_trace_black: $("singleBlackCheck").checked,
+        show_legend: $("showLegendCheck").checked,
+        xmin: $("xminInput").value,
+        xmax: $("xmaxInput").value,
+        normalize: $("normalizeSelect").value,
+        linewidth: parseFloat($("linewidthInput").value || "2.0"),
+        figwidth: parseFloat($("figwidthInput").value || "9.0"),
+        rowheight: parseFloat($("rowheightInput").value || "1.2"),
+        decimate: parseInt($("decimateInput").value || "1", 10),
+        xlabel: $("xlabelInput").value.trim(),
+        color_seed: state.colorSeed,
+        items: state.items,
+        resolved_colors: state.resolvedColors,
+      };
+    }
+
+    function schedulePreview(delay = 180) {
+      if (state.previewTimer) clearTimeout(state.previewTimer);
+      state.previewTimer = setTimeout(updatePreview, delay);
+    }
+
+    async function updatePreview() {
+      if (!state.dataDir) return;
+      const selectedCount = state.items.filter((i) => i.selected).length;
+      if (selectedCount === 0) {
+        state.lastSvg = "";
+        $("previewContainer").innerHTML = '<div class="placeholder">描画するファイルを選択してください。</div>';
+        $("metaText").textContent = "選択: 0 ファイル";
+        setStatus("ファイルが未選択です");
+        return;
+      }
+
+      const t0 = performance.now();
+      setStatus("プレビュー生成中...");
+      try {
+        const res = await postJson("/api/preview", buildPlotPayload());
+        state.lastSvg = res.svg;
+        state.resolvedColors = res.resolved_colors || {};
+        $("previewContainer").innerHTML = res.svg;
+        updateColorSwatches();
+        const ms = Math.round(performance.now() - t0);
+        $("metaText").textContent =
+          `選択: ${res.trace_count} トレース / ${res.row_count} 段 / X: ${res.xmin}～${res.xmax} (${ms} ms)`;
+        setStatus("プレビュー更新完了", "ok");
+      } catch (err) {
+        setStatus(err.message, "error");
+      }
+    }
+
+    function updateColorSwatches() {
+      document.querySelectorAll("tr[data-idx]").forEach((tr) => {
+        const idx = Number(tr.dataset.idx);
+        const item = state.items[idx];
+        if (!item) return;
+        const swatch = tr.querySelector(".color-swatch");
+        const badge = tr.querySelector(".auto-badge");
+        const clearBtn = tr.querySelector(".clear-color-btn");
+        const effective = item.color || state.resolvedColors[item.file] || "#333333";
+        if (swatch) swatch.value = effective.startsWith("#") && effective.length === 7 ? effective : "#333333";
+        if (badge) badge.style.display = item.color ? "none" : "inline-block";
+        if (clearBtn) clearBtn.style.display = item.color ? "inline-block" : "none";
+      });
+    }
+
+    function renderFileTable() {
+      const tbody = $("fileTableBody");
+      const filter = $("filterInput").value.trim().toLowerCase();
+      if (!state.items.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="placeholder">フォルダ内に .txt ファイルが見つかりませんでした。</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = "";
+      let visibleCount = 0;
+
+      state.items.forEach((item, idx) => {
+        if (filter && !item.file.toLowerCase().includes(filter) && !item.label.toLowerCase().includes(filter)) {
+          return;
+        }
+        visibleCount++;
+        const tr = document.createElement("tr");
+        tr.dataset.idx = String(idx);
+        tr.draggable = true;
+        if (!item.selected) tr.classList.add("unselected");
+
+        // Drag and drop reordering
+        tr.addEventListener("dragstart", () => {
+          state.dragIndex = idx;
+          tr.classList.add("dragging");
+        });
+        tr.addEventListener("dragend", () => {
+          tr.classList.remove("dragging");
+          document.querySelectorAll(".drag-over").forEach((el) => el.classList.remove("drag-over"));
+        });
+        tr.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          tr.classList.add("drag-over");
+        });
+        tr.addEventListener("dragleave", () => tr.classList.remove("drag-over"));
+        tr.addEventListener("drop", (e) => {
+          e.preventDefault();
+          tr.classList.remove("drag-over");
+          if (state.dragIndex === null || state.dragIndex === idx) return;
+          const [moved] = state.items.splice(state.dragIndex, 1);
+          state.items.splice(idx, 0, moved);
+          state.dragIndex = null;
+          renderFileTable();
+          schedulePreview(80);
+        });
+
+        // Handle
+        const tdHandle = document.createElement("td");
+        tdHandle.innerHTML = '<span class="drag-handle" title="ドラッグして並び替え">⋮⋮</span>';
+
+        // Checkbox
+        const tdCheck = document.createElement("td");
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = item.selected;
+        cb.addEventListener("change", () => {
+          item.selected = cb.checked;
+          tr.classList.toggle("unselected", !item.selected);
+          syncMasterCheck();
+          schedulePreview(100);
+        });
+        tdCheck.appendChild(cb);
+
+        // Filename
+        const tdName = document.createElement("td");
+        tdName.className = "fname";
+        tdName.textContent = item.file;
+
+        // Label / group
+        const tdLabel = document.createElement("td");
+        const labelInput = document.createElement("input");
+        labelInput.type = "text";
+        labelInput.className = "label-input";
+        labelInput.value = item.label;
+        labelInput.addEventListener("input", () => {
+          item.label = labelInput.value;
+          schedulePreview(220);
+        });
+        tdLabel.appendChild(labelInput);
+
+        // Color picker + auto indicator
+        const tdColor = document.createElement("td");
+        const colorWrap = document.createElement("div");
+        colorWrap.className = "color-cell";
+
+        const colorPicker = document.createElement("input");
+        colorPicker.type = "color";
+        colorPicker.className = "color-swatch";
+        const effective = item.color || state.resolvedColors[item.file] || "#333333";
+        colorPicker.value = effective.startsWith("#") && effective.length === 7 ? effective : "#333333";
+        colorPicker.title = "クリックして色を手動指定";
+        colorPicker.addEventListener("input", () => {
+          item.color = colorPicker.value;
+          updateColorSwatches();
+          schedulePreview(120);
+        });
+
+        const autoBadge = document.createElement("span");
+        autoBadge.className = "auto-badge";
+        autoBadge.textContent = "自動";
+        autoBadge.style.display = item.color ? "none" : "inline-block";
+
+        const clearBtn = document.createElement("button");
+        clearBtn.type = "button";
+        clearBtn.className = "small clear-color-btn";
+        clearBtn.textContent = "×";
+        clearBtn.title = "自動色に戻す";
+        clearBtn.style.display = item.color ? "inline-block" : "none";
+        clearBtn.addEventListener("click", () => {
+          item.color = "";
+          updateColorSwatches();
+          schedulePreview(80);
+        });
+
+        colorWrap.append(colorPicker, autoBadge, clearBtn);
+        tdColor.appendChild(colorWrap);
+
+        // Up / Down buttons
+        const tdOrder = document.createElement("td");
+        tdOrder.style.whiteSpace = "nowrap";
+        const upBtn = document.createElement("button");
+        upBtn.type = "button";
+        upBtn.className = "small";
+        upBtn.textContent = "↑";
+        upBtn.disabled = idx === 0;
+        upBtn.addEventListener("click", () => {
+          if (idx === 0) return;
+          [state.items[idx - 1], state.items[idx]] = [state.items[idx], state.items[idx - 1]];
+          renderFileTable();
+          schedulePreview(80);
+        });
+        const downBtn = document.createElement("button");
+        downBtn.type = "button";
+        downBtn.className = "small";
+        downBtn.textContent = "↓";
+        downBtn.disabled = idx === state.items.length - 1;
+        downBtn.addEventListener("click", () => {
+          if (idx >= state.items.length - 1) return;
+          [state.items[idx], state.items[idx + 1]] = [state.items[idx + 1], state.items[idx]];
+          renderFileTable();
+          schedulePreview(80);
+        });
+        tdOrder.append(upBtn, downBtn);
+
+        tr.append(tdHandle, tdCheck, tdName, tdLabel, tdColor, tdOrder);
+        tbody.appendChild(tr);
+      });
+
+      if (visibleCount === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="placeholder">絞り込み条件に一致するファイルがありません。</td></tr>';
+      }
+      syncMasterCheck();
+    }
+
+    function syncMasterCheck() {
+      const total = state.items.length;
+      const checked = state.items.filter((i) => i.selected).length;
+      const master = $("masterCheck");
+      master.checked = total > 0 && checked === total;
+      master.indeterminate = checked > 0 && checked < total;
+    }
+
+    async function loadFolder(folderPath) {
+      if (!folderPath.trim()) {
+        setStatus("フォルダパスを入力してください", "error");
+        return;
+      }
+      setStatus("フォルダを読み込み中...");
+      try {
+        const res = await postJson("/api/scan", { folder: folderPath });
+        state.dataDir = res.data_dir;
+        state.svgDir = res.svg_dir;
+        state.items = res.items;
+        state.resolvedColors = {};
+        $("folderInput").value = res.data_dir;
+        $("svgDirInput").value = res.svg_dir;
+        $("folderSummary").textContent =
+          `${res.file_count} 件の .txt` + (res.has_list_txt ? " (list.txt 反映済み)" : "");
+        renderFileTable();
+        await updatePreview();
+      } catch (err) {
+        setStatus(err.message, "error");
+      }
+    }
+
+    // Event wiring
+    $("loadBtn").addEventListener("click", () => loadFolder($("folderInput").value));
+    $("folderInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") loadFolder($("folderInput").value);
+    });
+
+    $("browseBtn").addEventListener("click", async () => {
+      try {
+        const res = await postJson("/api/browse", { initial_dir: $("folderInput").value.trim() });
+        if (res.folder) {
+          $("folderInput").value = res.folder;
+          await loadFolder(res.folder);
+        }
+      } catch (err) {
+        setStatus(err.message, "error");
+      }
+    });
+
+    document.querySelectorAll('input[name="overlayMode"]').forEach((radio) => {
+      radio.addEventListener("change", () => {
+        document.querySelectorAll("#overlayModeGroup label").forEach((lbl) => {
+          lbl.classList.toggle("active", lbl.querySelector("input").checked);
+        });
+        const mode = getOverlayMode();
+        $("allOverlayLabel").style.display = mode === "all" ? "inline-block" : "none";
+        schedulePreview(80);
+      });
+    });
+
+    $("allOverlayLabel").addEventListener("input", () => schedulePreview(200));
+    $("filterInput").addEventListener("input", renderFileTable);
+
+    $("masterCheck").addEventListener("change", () => {
+      const val = $("masterCheck").checked;
+      state.items.forEach((i) => { i.selected = val; });
+      renderFileTable();
+      schedulePreview(80);
+    });
+
+    $("selectVisibleBtn").addEventListener("click", () => {
+      const filter = $("filterInput").value.trim().toLowerCase();
+      state.items.forEach((item) => {
+        if (!filter || item.file.toLowerCase().includes(filter) || item.label.toLowerCase().includes(filter)) {
+          item.selected = true;
+        }
+      });
+      renderFileTable();
+      schedulePreview(80);
+    });
+
+    $("clearVisibleBtn").addEventListener("click", () => {
+      state.items.forEach((i) => { i.selected = false; });
+      renderFileTable();
+      schedulePreview(80);
+    });
+
+    $("groupSampleBtn").addEventListener("click", () => {
+      state.items.forEach((item) => {
+        const stem = item.file.replace(/\.txt$/i, "");
+        const idx = stem.lastIndexOf("-");
+        item.label = idx > 0 ? stem.slice(0, idx) : stem;
+      });
+      renderFileTable();
+      schedulePreview(80);
+    });
+
+    $("groupMzBtn").addEventListener("click", () => {
+      state.items.forEach((item) => {
+        const stem = item.file.replace(/\.txt$/i, "");
+        const idx = stem.lastIndexOf("-");
+        item.label = idx > 0 ? stem.slice(idx + 1) : stem;
+      });
+      renderFileTable();
+      schedulePreview(80);
+    });
+
+    $("resetLabelsBtn").addEventListener("click", () => {
+      state.items.forEach((item) => {
+        item.label = item.file.replace(/\.txt$/i, "");
+      });
+      renderFileTable();
+      schedulePreview(80);
+    });
+
+    $("shuffleColorsBtn").addEventListener("click", () => {
+      state.colorSeed = Math.floor(Math.random() * 1e9);
+      schedulePreview(40);
+    });
+
+    $("clearColorsBtn").addEventListener("click", () => {
+      state.items.forEach((item) => { item.color = ""; });
+      updateColorSwatches();
+      schedulePreview(40);
+    });
+
+    [
+      "singleBlackCheck", "showLegendCheck", "xminInput", "xmaxInput",
+      "normalizeSelect", "linewidthInput", "figwidthInput", "rowheightInput",
+      "decimateInput", "xlabelInput",
+    ].forEach((id) => {
+      const el = $(id);
+      el.addEventListener(el.tagName === "INPUT" && el.type !== "checkbox" ? "input" : "change", () => schedulePreview(180));
+    });
+
+    $("checkerBgCheck").addEventListener("change", () => {
+      $("previewStage").classList.toggle("checker", $("checkerBgCheck").checked);
+    });
+
+    $("refreshPreviewBtn").addEventListener("click", updatePreview);
+
+    $("saveSvgBtn").addEventListener("click", async () => {
+      if (!state.dataDir) {
+        setStatus("先にフォルダを読み込んでください", "error");
+        return;
+      }
+      setStatus("SVG を保存中...");
+      try {
+        const res = await postJson("/api/save-svg", buildPlotPayload());
+        setStatus(`保存しました: ${res.saved_path}`, "ok");
+      } catch (err) {
+        setStatus(err.message, "error");
+      }
+    });
+
+    $("downloadSvgBtn").addEventListener("click", () => {
+      if (!state.lastSvg) {
+        setStatus("プレビューがありません", "error");
+        return;
+      }
+      const outname = ($("outnameInput").value.trim() || "chromatogram-sum").replace(/\.svg$/i, "");
+      const blob = new Blob([state.lastSvg], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${outname}.svg`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    $("saveListBtn").addEventListener("click", async () => {
+      if (!state.dataDir) {
+        setStatus("先にフォルダを読み込んでください", "error");
+        return;
+      }
+      setStatus("list.txt を保存中...");
+      try {
+        const res = await postJson("/api/save-list", buildPlotPayload());
+        setStatus(`list.txt を保存しました (${res.count} 行): ${res.saved_path}`, "ok");
+      } catch (err) {
+        setStatus(err.message, "error");
+      }
+    });
+
+    // Load initial folder if passed via CLI
+    (async () => {
+      try {
+        const res = await fetch("/api/config");
+        const cfg = await res.json();
+        if (cfg.initial_folder) {
+          $("folderInput").value = cfg.initial_folder;
+          await loadFolder(cfg.initial_folder);
+        }
+      } catch (_) {}
+    })();
+  </script>
+</body>
+</html>
