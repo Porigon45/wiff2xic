@@ -101,6 +101,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Number of parallel msconvert workers",
     )
     xic.add_argument(
+        "--peak-baseline",
+        choices=("none", "linear"),
+        default=None,
+        help="Peak area baseline: none (default) or a line between endpoints",
+    )
+    xic.add_argument(
         "--peak-min-height",
         type=float,
         default=None,
@@ -110,7 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--peak-min-area",
         type=float,
         default=None,
-        help="Minimum peak area in counts*s for -peak.txt",
+        help="Minimum baseline-subtracted area in counts*s for peak detection",
     )
     xic.add_argument(
         "--peak-min-points",
@@ -184,6 +190,8 @@ def build_xic_command(
         cmd.append("--overwrite")
     if args.workers is not None:
         cmd += ["--workers", str(args.workers)]
+    if args.peak_baseline is not None:
+        cmd += ["--peak-baseline", args.peak_baseline]
     if args.peak_min_height is not None:
         cmd += ["--peak-min-height", str(args.peak_min_height)]
     if args.peak_min_area is not None:

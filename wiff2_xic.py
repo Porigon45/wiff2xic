@@ -13,6 +13,7 @@ import base64
 import bisect
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
+import math
 import os
 from pathlib import Path
 import shutil
@@ -28,9 +29,11 @@ import zlib
 
 
 DEFAULT_TARGETS = ("330.060", "348.0704")
+DEFAULT_TOLERANCE_DA = 0.005
 LIST_FILENAME = "list.txt"
 PEAK_SUFFIX = "-peak.txt"
 DEFAULT_WORKERS = min(4, os.cpu_count() or 1)
+DEFAULT_PEAK_BASELINE = "none"
 DEFAULT_PEAK_MIN_HEIGHT = 50.0
 DEFAULT_PEAK_MIN_AREA = 100.0
 DEFAULT_PEAK_MIN_POINTS = 3
@@ -151,10 +154,8 @@ def run_msconvert(
 ) -> list[Path]:
     before = {p.resolve() for p in outdir.glob("*.mzML")}
     command = [str(exe), str(source), "--mzML", "--64", "--zlib=off", "--noindex"]
-    if not centroid:
-        # Skipping synthetic zero-padding leaves summed XIC intensities identical
-        # while avoiding unnecessary I/O and parsing work.
-        command.append("--ignoreMissingZeroSamples")
+    # Keep the reader's framing zeros: the first bin inside a window edge
+    # can be a zero next to a nonzero bin outside the window.
     if centroid:
         # Vendor peak picking must precede other spectrum-list filters.
         command += ["--filter", "peakPicking true 1"]
@@ -282,6 +283,28 @@ def decode_binary_array(
     return kind, struct.unpack(f"{endian}{count}{code}", payload)
 
 
+def profile_edge_intensity(
+    mz_values: tuple[float, ...],
+    intensities: tuple[float, ...],
+    outside: int,
+    inside: int,
+    edge: float,
+) -> float:
+    """Return the fraction of the adjacent outside bin up to the window edge."""
+    if not (0 <= outside < len(mz_values) and 0 <= inside < len(mz_values)):
+        return 0.0
+    signal = intensities[outside]
+    if signal == 0.0:
+        return 0.0
+
+    tof_inside = math.sqrt(mz_values[inside])
+    tof_outside = math.sqrt(mz_values[outside])
+    if tof_inside == tof_outside:
+        return 0.0
+    fraction = (tof_inside - math.sqrt(edge)) / (tof_inside - tof_outside)
+    return signal * fraction
+
+
 def read_xics(
     mzml: Path,
     targets: list[Target],
@@ -290,6 +313,14 @@ def read_xics(
 ) -> dict[Target, list[tuple[float, float]]]:
     groups: dict[str, list[dict[str, str]]] = {}
     traces = {target: [] for target in targets}
+    windows = {}
+    for target in targets:
+        tol = (
+            target.mz * tolerance_ppm * 1e-6
+            if tolerance_ppm is not None
+            else float(tolerance_da)
+        )
+        windows[target] = (max(0.0, target.mz - tol), target.mz + tol)
 
     for _, element in ET.iterparse(mzml, events=("end",)):
         name = local_name(element.tag)
@@ -340,15 +371,18 @@ def read_xics(
                 f"m/z and intensity array lengths differ in {mzml.name}"
             )
 
-        for target in targets:
-            tol = (
-                target.mz * tolerance_ppm * 1e-6
-                if tolerance_ppm is not None
-                else float(tolerance_da)
-            )
-            left = bisect.bisect_left(mz_values, target.mz - tol)
-            right = bisect.bisect_right(mz_values, target.mz + tol)
-            intensity = sum(intensities[left:right]) if right > left else 0.0
+        is_profile = any(p.get("accession") == "MS:1000128" for p in params)
+        for target, (low, high) in windows.items():
+            left = bisect.bisect_left(mz_values, low)
+            right = bisect.bisect_right(mz_values, high)
+            intensity = sum(intensities[left:right])
+            if is_profile:
+                intensity += profile_edge_intensity(
+                    mz_values, intensities, left - 1, left, low
+                )
+                intensity += profile_edge_intensity(
+                    mz_values, intensities, right, right - 1, high
+                )
             traces[target].append((time_min, intensity))
 
         element.clear()
@@ -416,13 +450,22 @@ def read_trace(path: Path) -> list[tuple[float, float]]:
     return rows
 
 
+def trapezoid_area_seconds(times: list[float], heights: list[float]) -> float:
+    return sum(
+        0.5 * (h0 + h1) * (t1 - t0) * 60.0
+        for t0, t1, h0, h1 in zip(times, times[1:], heights, heights[1:])
+    )
+
+
 def detect_peaks(
     rows: list[tuple[float, float]],
     min_height: float = DEFAULT_PEAK_MIN_HEIGHT,
     min_area: float = DEFAULT_PEAK_MIN_AREA,
     min_points: int = DEFAULT_PEAK_MIN_POINTS,
+    *,
+    baseline: str = DEFAULT_PEAK_BASELINE,
 ) -> list[Peak]:
-    """Detect chromatographic peaks and integrate baseline-subtracted Area (counts*s)."""
+    """Detect chromatographic peaks and integrate their areas in counts*s."""
     n = len(rows)
     if n < 3:
         return []
@@ -480,16 +523,19 @@ def detect_peaks(
         if span <= 0.0:
             continue
 
-        area_sec = 0.0
-        for k in range(left, right):
-            b0 = y_l + (y_r - y_l) * ((ts[k] - t_l) / span)
-            b1 = y_l + (y_r - y_l) * ((ts[k + 1] - t_l) / span)
-            h0 = max(0.0, ys[k] - b0)
-            h1 = max(0.0, ys[k + 1] - b1)
-            area_sec += 0.5 * (h0 + h1) * (ts[k + 1] - ts[k]) * 60.0
-
+        times = ts[left : right + 1]
+        heights = ys[left : right + 1]
+        # Apply the existing peak acceptance threshold to the signal above the
+        # local baseline so background does not qualify as additional peak area.
+        corrected = [
+            max(0.0, y - (y_l + (y_r - y_l) * ((t - t_l) / span)))
+            for t, y in zip(times, heights)
+        ]
+        area_sec = trapezoid_area_seconds(times, corrected)
         if area_sec < min_area:
             continue
+        if baseline == "none":
+            area_sec = trapezoid_area_seconds(times, heights)
 
         apex_time = ts[raw_apex]
         if 0 < raw_apex < n - 1:
@@ -622,8 +668,8 @@ def build_parser() -> argparse.ArgumentParser:
     tolerance.add_argument(
         "--tolerance-da",
         type=float,
-        default=0.01,
-        help="Half-width around each target in Da (default: 0.01)",
+        default=DEFAULT_TOLERANCE_DA,
+        help=f"Half-width around each target in Da (default: {DEFAULT_TOLERANCE_DA:g})",
     )
     tolerance.add_argument(
         "--tolerance-ppm",
@@ -652,13 +698,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--overwrite",
         action="store_true",
-        help="Replace existing XIC text files",
+        help="Replace existing XIC and peak text files and list.txt",
     )
     parser.add_argument(
         "--workers",
         type=int,
         default=DEFAULT_WORKERS,
         help=f"Number of parallel msconvert workers (default: {DEFAULT_WORKERS})",
+    )
+    parser.add_argument(
+        "--peak-baseline",
+        choices=("none", "linear"),
+        default=DEFAULT_PEAK_BASELINE,
+        help="Peak area baseline: none (default) or a line between endpoints",
     )
     parser.add_argument(
         "--peak-min-height",
@@ -670,7 +722,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--peak-min-area",
         type=float,
         default=DEFAULT_PEAK_MIN_AREA,
-        help=f"Minimum peak area in counts*s for -peak.txt (default: {DEFAULT_PEAK_MIN_AREA:g})",
+        help=f"Minimum baseline-subtracted area in counts*s for detection (default: {DEFAULT_PEAK_MIN_AREA:g})",
     )
     parser.add_argument(
         "--peak-min-points",
@@ -695,6 +747,7 @@ def process_wiff2(
     peak_min_height: float = DEFAULT_PEAK_MIN_HEIGHT,
     peak_min_area: float = DEFAULT_PEAK_MIN_AREA,
     peak_min_points: int = DEFAULT_PEAK_MIN_POINTS,
+    peak_baseline: str = DEFAULT_PEAK_BASELINE,
 ) -> tuple[int, str | None, list[str]]:
     logs: list[str] | None = [] if buffer_logs else None
     expected_xic = [output_dir / f"{source.stem}-{t.label}.txt" for t in targets]
@@ -725,6 +778,7 @@ def process_wiff2(
                     min_height=peak_min_height,
                     min_area=peak_min_area,
                     min_points=peak_min_points,
+                    baseline=peak_baseline,
                 )
                 written += int(write_peaks(peak_path, peaks, overwrite, log=logs))
         except Exception as exc:
@@ -755,18 +809,25 @@ def process_wiff2(
             for target, xic_path, peak_path in zip(
                 targets, expected_xic, expected_peak
             ):
-                if not traces[target]:
-                    raise RuntimeError(
-                        f"No MS1 spectra with retention times found in {source.name}"
-                    )
-                written += int(
-                    write_trace(xic_path, traces[target], overwrite, log=logs)
-                )
+                if xic_path.exists() and not overwrite:
+                    if peak_path.exists():
+                        continue
+                    rows = read_trace(xic_path)
+                else:
+                    rows = traces[target]
+                    if not rows:
+                        raise RuntimeError(
+                            f"No MS1 spectra with retention times found in {source.name}"
+                        )
+                    written += int(write_trace(xic_path, rows, overwrite, log=logs))
+                    if peak_path.exists() and not overwrite:
+                        continue
                 peaks = detect_peaks(
-                    traces[target],
+                    rows,
                     min_height=peak_min_height,
                     min_area=peak_min_area,
                     min_points=peak_min_points,
+                    baseline=peak_baseline,
                 )
                 written += int(
                     write_peaks(peak_path, peaks, overwrite, log=logs)
@@ -859,6 +920,7 @@ def main(argv: list[str] | None = None) -> int:
                 peak_min_height=args.peak_min_height,
                 peak_min_area=args.peak_min_area,
                 peak_min_points=args.peak_min_points,
+                peak_baseline=args.peak_baseline,
             )
             written += file_written
             if error is not None:
@@ -884,6 +946,7 @@ def main(argv: list[str] | None = None) -> int:
                     peak_min_height=args.peak_min_height,
                     peak_min_area=args.peak_min_area,
                     peak_min_points=args.peak_min_points,
+                    peak_baseline=args.peak_baseline,
                 ): source
                 for source in files
             }
