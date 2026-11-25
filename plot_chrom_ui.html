@@ -264,6 +264,20 @@
       font-family: Consolas, "Courier New", monospace;
       font-size: 12px;
       word-break: break-all;
+      cursor: pointer;
+      user-select: none;
+    }
+    .fname:hover {
+      color: var(--accent);
+    }
+
+    .hint-badge {
+      font-size: 11px;
+      color: var(--muted);
+      background: #f1f5f9;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 2px 6px;
     }
 
     .label-input {
@@ -344,10 +358,81 @@
       background-color: #ffffff;
     }
 
+    .preview-wrapper {
+      position: relative;
+      display: inline-block;
+      max-width: 100%;
+    }
+
     #previewContainer svg {
       max-width: 100%;
       height: auto;
       display: block;
+    }
+
+    .hover-overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      overflow: visible;
+    }
+
+    .hover-tooltip {
+      position: fixed;
+      z-index: 1000;
+      pointer-events: none;
+      display: none;
+      background: rgba(22, 32, 42, 0.94);
+      color: #f8fafc;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12px;
+      line-height: 1.5;
+      box-shadow: 0 6px 20px rgba(15, 23, 42, 0.25);
+      max-width: 340px;
+    }
+    .hover-tooltip .tt-header {
+      font-weight: 700;
+      margin-bottom: 4px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+      padding-bottom: 3px;
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .hover-tooltip .tt-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 1px 0;
+      opacity: 0.86;
+    }
+    .hover-tooltip .tt-row.nearest {
+      opacity: 1;
+      font-weight: 700;
+    }
+    .hover-tooltip .tt-name {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .hover-tooltip .tt-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      border: 1px solid rgba(255, 255, 255, 0.6);
+    }
+    .hover-tooltip .tt-val {
+      font-family: Consolas, "Courier New", monospace;
+      white-space: nowrap;
     }
 
     .placeholder {
@@ -424,6 +509,7 @@
           <div class="row">
             <input id="filterInput" type="text" placeholder="ファイル名で絞り込み (例: 330060)" style="flex:1; min-width:150px;" />
             <button id="selectVisibleBtn" type="button" class="small">表示中を全選択</button>
+            <button id="deselectVisibleBtn" type="button" class="small">表示中を解除</button>
             <button id="clearVisibleBtn" type="button" class="small">全解除</button>
             <button id="groupSampleBtn" type="button" class="small" title="末尾の -330060 等を除いた試料名でラベルを統一">試料名でグループ</button>
             <button id="groupMzBtn" type="button" class="small" title="末尾の -330060 等 (m/z) でラベルを統一">m/zでグループ</button>
@@ -435,6 +521,14 @@
             <button id="clearColorsBtn" type="button" class="small">色指定を全て自動に戻す</button>
             <label class="inline"><input id="singleBlackCheck" type="checkbox" />単一トレースは黒</label>
             <label class="inline"><input id="showLegendCheck" type="checkbox" checked />重ね描き凡例を表示</label>
+            <label class="inline"><input id="showYaxisCheck" type="checkbox" checked />縦軸 (Intensity) 表示</label>
+            <span class="hint-badge">Shift+クリックで範囲一括ON/OFF</span>
+          </div>
+
+          <div class="row" id="configPresetRow" style="display:none;">
+            <span style="font-size:12px; color:var(--muted);">config 読込:</span>
+            <select id="configListSelect" style="flex:1; min-width:160px;"></select>
+            <button id="loadConfigListBtn" type="button" class="small">選択リストを反映</button>
           </div>
         </div>
 
@@ -495,6 +589,10 @@
             <label for="xlabelInput">X軸ラベル</label>
             <input id="xlabelInput" type="text" placeholder="自動判定" />
           </div>
+          <div class="field">
+            <label for="ylabelInput">Y軸ラベル</label>
+            <input id="ylabelInput" type="text" placeholder="自動 (Intensity (cps))" />
+          </div>
         </div>
       </section>
 
@@ -509,10 +607,15 @@
         </div>
 
         <div id="previewStage" class="preview-stage checker">
-          <div id="previewContainer" class="placeholder">
-            フォルダを読み込んでファイルを選択すると、ここに SVG プレビューが表示されます。
+          <div id="previewWrapper" class="preview-wrapper">
+            <div id="previewContainer">
+              <div class="placeholder">
+                フォルダを読み込んでファイルを選択すると、ここに SVG プレビューが表示されます。
+              </div>
+            </div>
           </div>
         </div>
+        <div id="hoverTooltip" class="hover-tooltip"></div>
 
         <div class="export-bar">
           <label style="font-size:12px; color:var(--muted);">保存先:</label>
@@ -520,9 +623,9 @@
           <label style="font-size:12px; color:var(--muted);">ファイル名:</label>
           <input id="outnameInput" type="text" value="chromatogram-sum" style="width:170px;" />
           <span style="font-size:12px; color:var(--muted);">.svg</span>
-          <button id="saveSvgBtn" type="button" class="success">SVG を保存</button>
+          <button id="saveSvgBtn" type="button" class="success" title="svg\<ファイル名>.svg と config\<ファイル名>-list.txt を同時保存">SVG を保存</button>
           <button id="downloadSvgBtn" type="button">ダウンロード</button>
-          <button id="saveListBtn" type="button" title="現在の選択・ラベル・色を data\list.txt に保存">list.txt 保存</button>
+          <button id="saveListBtn" type="button" title="現在の選択・ラベル・色を config\<ファイル名>-list.txt に保存">config に list 保存</button>
         </div>
 
         <div class="status-bar">
@@ -537,8 +640,13 @@
     const state = {
       dataDir: "",
       svgDir: "",
+      configDir: "",
+      configLists: [],
       items: [],          // { file, selected, label, color }
+      visibleIndices: [], // currently rendered item indices (respects filter)
+      lastAnchorFile: null,
       resolvedColors: {}, // file -> rendered hex color
+      hoverMeta: null,
       colorSeed: Math.floor(Math.random() * 1e9),
       lastSvg: "",
       previewTimer: null,
@@ -553,17 +661,41 @@
       el.className = kind === "error" ? "status-error" : kind === "ok" ? "status-ok" : "";
     }
 
-    async function postJson(url, body) {
+    async function postJsonRaw(url, body) {
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
       const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || `HTTP ${res.status}`);
+      return { ok: res.ok, status: res.status, data };
+    }
+
+    async function postJson(url, body) {
+      const { ok, status, data } = await postJsonRaw(url, body);
+      if (!ok) {
+        throw new Error(data.error || `HTTP ${status}`);
       }
       return data;
+    }
+
+    async function saveWithConfirm(url, payload) {
+      const first = await postJsonRaw(url, { ...payload, overwrite: false });
+      if (first.ok) {
+        return first.data;
+      }
+      if (first.status === 409 && first.data && first.data.needs_confirm) {
+        const listText = (first.data.existing_paths || []).map((p) => `・${p}`).join("\n");
+        const approved = window.confirm(
+          `以下のファイルは既に存在します。上書き保存しますか？\n\n${listText}`
+        );
+        if (!approved) {
+          setStatus("上書きをキャンセルしました");
+          return null;
+        }
+        return await postJson(url, { ...payload, overwrite: true });
+      }
+      throw new Error((first.data && first.data.error) || `HTTP ${first.status}`);
     }
 
     function getOverlayMode() {
@@ -575,11 +707,13 @@
       return {
         data_dir: state.dataDir,
         svg_dir: $("svgDirInput").value.trim(),
+        config_dir: state.configDir,
         outname: $("outnameInput").value.trim() || "chromatogram-sum",
         overlay_mode: getOverlayMode(),
         all_overlay_label: $("allOverlayLabel").value.trim() || "Overlay",
         single_trace_black: $("singleBlackCheck").checked,
         show_legend: $("showLegendCheck").checked,
+        show_yaxis: $("showYaxisCheck").checked,
         xmin: $("xminInput").value,
         xmax: $("xmaxInput").value,
         normalize: $("normalizeSelect").value,
@@ -588,10 +722,208 @@
         rowheight: parseFloat($("rowheightInput").value || "1.2"),
         decimate: parseInt($("decimateInput").value || "1", 10),
         xlabel: $("xlabelInput").value.trim(),
+        ylabel: $("ylabelInput").value.trim(),
         color_seed: state.colorSeed,
         items: state.items,
         resolved_colors: state.resolvedColors,
       };
+    }
+
+    function escapeHtml(text) {
+      return String(text)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function formatNumber(val, decimals = 4) {
+      if (!Number.isFinite(val)) return "-";
+      if (Math.abs(val) >= 1000) {
+        return val.toLocaleString("en-US", { maximumFractionDigits: 2 });
+      }
+      if (Math.abs(val) < 1e-12) return "0";
+      if (Math.abs(val) < 0.01) return val.toExponential(2);
+      return Number(val.toFixed(decimals)).toString();
+    }
+
+    function nearestIndex(arr, target) {
+      let lo = 0;
+      let hi = arr.length - 1;
+      if (hi <= 0) return 0;
+      if (target <= arr[0]) return 0;
+      if (target >= arr[hi]) return hi;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (arr[mid] < target) lo = mid + 1;
+        else hi = mid;
+      }
+      return Math.abs(arr[lo] - target) < Math.abs(arr[lo - 1] - target) ? lo : lo - 1;
+    }
+
+    const SVG_NS = "http://www.w3.org/2000/svg";
+
+    function clearHoverDisplay() {
+      const layer = document.getElementById("hover-overlay-layer");
+      if (layer) layer.innerHTML = "";
+      const tip = $("hoverTooltip");
+      if (tip) tip.style.display = "none";
+    }
+
+    function bindPreviewHover() {
+      clearHoverDisplay();
+      const meta = state.hoverMeta;
+      const svgEl = $("previewContainer").querySelector("svg");
+      const tip = $("hoverTooltip");
+      if (!meta || !svgEl || !tip) return;
+
+      let layer = svgEl.querySelector("#hover-overlay-layer");
+      if (!layer) {
+        layer = document.createElementNS(SVG_NS, "g");
+        layer.setAttribute("id", "hover-overlay-layer");
+        layer.setAttribute("pointer-events", "none");
+        svgEl.appendChild(layer);
+      }
+
+      const xSpan = meta.xmax - meta.xmin;
+      const ySpan = meta.ymax - meta.ymin;
+      if (!(xSpan > 0) || !(ySpan > 0)) return;
+
+      const mapX = (xv) => meta.pad_left + ((xv - meta.xmin) / xSpan) * meta.plot_w;
+      const mapY = (yv, row) => {
+        const clamped = Math.max(meta.ymin, Math.min(meta.ymax, yv));
+        return row.bottom - ((clamped - meta.ymin) / ySpan) * (row.bottom - row.top);
+      };
+
+      const clientToSvg = (clientX, clientY) => {
+        const ctm = svgEl.getScreenCTM();
+        if (ctm) {
+          const pt = svgEl.createSVGPoint();
+          pt.x = clientX;
+          pt.y = clientY;
+          const svgPt = pt.matrixTransform(ctm.inverse());
+          return { vx: svgPt.x, vy: svgPt.y };
+        }
+        const rect = svgEl.getBoundingClientRect();
+        return {
+          vx: ((clientX - rect.left) / rect.width) * meta.total_w,
+          vy: ((clientY - rect.top) / rect.height) * meta.total_h,
+        };
+      };
+
+      svgEl.addEventListener("mouseleave", clearHoverDisplay);
+      svgEl.addEventListener("mousemove", (e) => {
+        const { vx, vy } = clientToSvg(e.clientX, e.clientY);
+
+        if (vx < meta.pad_left || vx > meta.pad_left + meta.plot_w) {
+          clearHoverDisplay();
+          return;
+        }
+        const row = meta.rows.find((r) => vy >= r.top - 6 && vy <= r.bottom + 6);
+        if (!row || !row.traces.length) {
+          clearHoverDisplay();
+          return;
+        }
+
+        const dataX = meta.xmin + ((vx - meta.pad_left) / meta.plot_w) * xSpan;
+        const hits = [];
+        let nearestIdx = 0;
+        let bestDist = Infinity;
+
+        row.traces.forEach((tr) => {
+          if (!tr.x || !tr.x.length) return;
+          const k = nearestIndex(tr.x, dataX);
+          const xv = tr.x[k];
+          const yv = tr.y[k];
+          const rawYv = tr.raw_y ? tr.raw_y[k] : yv;
+          const sx = mapX(xv);
+          const sy = mapY(yv, row);
+          const dist = Math.abs(sy - vy);
+          if (dist < bestDist) {
+            bestDist = dist;
+            nearestIdx = hits.length;
+          }
+          hits.push({ name: tr.name, color: tr.color, x: xv, y: yv, rawY: rawYv, sx, sy });
+        });
+
+        if (!hits.length) {
+          clearHoverDisplay();
+          return;
+        }
+
+        layer.innerHTML = "";
+        const lineX = hits[nearestIdx].sx;
+        const line = document.createElementNS(SVG_NS, "line");
+        line.setAttribute("x1", lineX.toFixed(2));
+        line.setAttribute("y1", row.top.toFixed(2));
+        line.setAttribute("x2", lineX.toFixed(2));
+        line.setAttribute("y2", row.bottom.toFixed(2));
+        line.setAttribute("stroke", "#2563eb");
+        line.setAttribute("stroke-width", "1");
+        line.setAttribute("stroke-dasharray", "3,3");
+        line.setAttribute("opacity", "0.85");
+        layer.appendChild(line);
+
+        hits.forEach((h, i) => {
+          const circle = document.createElementNS(SVG_NS, "circle");
+          circle.setAttribute("cx", h.sx.toFixed(2));
+          circle.setAttribute("cy", h.sy.toFixed(2));
+          circle.setAttribute("r", i === nearestIdx ? "4.2" : "3.0");
+          circle.setAttribute("fill", h.color);
+          circle.setAttribute("stroke", "#ffffff");
+          circle.setAttribute("stroke-width", "1.3");
+          layer.appendChild(circle);
+        });
+
+        const xName = meta.x_kind === "time" ? "Time" : meta.x_kind === "mass_charge" ? "m/z" : "X";
+        const xUnit = meta.x_kind === "time" ? " min" : "";
+        const refX = hits[nearestIdx].x;
+
+        let html = `<div class="tt-header"><span>${escapeHtml(row.label)}</span><span>${xName}: ${formatNumber(refX, 4)}${xUnit}</span></div>`;
+        hits.forEach((h, i) => {
+          const valText =
+            meta.normalize && meta.normalize !== "none"
+              ? `${formatNumber(h.y, 4)} (raw: ${formatNumber(h.rawY, 2)})`
+              : formatNumber(h.y, 2);
+          html +=
+            `<div class="tt-row${i === nearestIdx ? " nearest" : ""}">` +
+            `<span class="tt-name"><span class="tt-dot" style="background:${escapeHtml(h.color)};"></span>${escapeHtml(h.name)}</span>` +
+            `<span class="tt-val">Intensity: ${valText}</span>` +
+            `</div>`;
+        });
+        tip.innerHTML = html;
+        tip.style.display = "block";
+
+        const pad = 14;
+        const tw = tip.offsetWidth || 220;
+        const th = tip.offsetHeight || 60;
+        let left = e.clientX + pad;
+        let top = e.clientY + pad;
+        if (left + tw > window.innerWidth - 8) left = Math.max(8, e.clientX - tw - pad);
+        if (top + th > window.innerHeight - 8) top = Math.max(8, e.clientY - th - pad);
+        tip.style.left = `${left}px`;
+        tip.style.top = `${top}px`;
+      });
+    }
+
+    function updateConfigPresetUI() {
+      const row = $("configPresetRow");
+      const sel = $("configListSelect");
+      if (!state.configLists.length) {
+        row.style.display = "none";
+        sel.innerHTML = "";
+        return;
+      }
+      row.style.display = "flex";
+      const prev = sel.value;
+      sel.innerHTML = "";
+      state.configLists.forEach((name) => {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        sel.appendChild(opt);
+      });
+      if (prev && state.configLists.includes(prev)) sel.value = prev;
     }
 
     function schedulePreview(delay = 180) {
@@ -604,6 +936,8 @@
       const selectedCount = state.items.filter((i) => i.selected).length;
       if (selectedCount === 0) {
         state.lastSvg = "";
+        state.hoverMeta = null;
+        clearHoverDisplay();
         $("previewContainer").innerHTML = '<div class="placeholder">描画するファイルを選択してください。</div>';
         $("metaText").textContent = "選択: 0 ファイル";
         setStatus("ファイルが未選択です");
@@ -616,7 +950,9 @@
         const res = await postJson("/api/preview", buildPlotPayload());
         state.lastSvg = res.svg;
         state.resolvedColors = res.resolved_colors || {};
+        state.hoverMeta = res.hover_meta || null;
         $("previewContainer").innerHTML = res.svg;
+        bindPreviewHover();
         updateColorSwatches();
         const ms = Math.round(performance.now() - t0);
         $("metaText").textContent =
@@ -642,9 +978,45 @@
       });
     }
 
+    function syncRowSelectionDom() {
+      document.querySelectorAll("tr[data-idx]").forEach((tr) => {
+        const idx = Number(tr.dataset.idx);
+        const item = state.items[idx];
+        if (!item) return;
+        const cb = tr.querySelector(".row-check");
+        if (cb) cb.checked = item.selected;
+        tr.classList.toggle("unselected", !item.selected);
+      });
+      syncMasterCheck();
+    }
+
+    function toggleItemRange(idx, targetChecked, shiftKey) {
+      if (shiftKey && state.lastAnchorFile !== null) {
+        const anchorPos = state.visibleIndices.findIndex(
+          (i) => state.items[i] && state.items[i].file === state.lastAnchorFile
+        );
+        const curPos = state.visibleIndices.indexOf(idx);
+        if (anchorPos >= 0 && curPos >= 0) {
+          const start = Math.min(anchorPos, curPos);
+          const end = Math.max(anchorPos, curPos);
+          for (let pos = start; pos <= end; pos++) {
+            state.items[state.visibleIndices[pos]].selected = targetChecked;
+          }
+        } else {
+          state.items[idx].selected = targetChecked;
+        }
+      } else {
+        state.items[idx].selected = targetChecked;
+      }
+      state.lastAnchorFile = state.items[idx].file;
+      syncRowSelectionDom();
+      schedulePreview(80);
+    }
+
     function renderFileTable() {
       const tbody = $("fileTableBody");
       const filter = $("filterInput").value.trim().toLowerCase();
+      state.visibleIndices = [];
       if (!state.items.length) {
         tbody.innerHTML = '<tr><td colspan="6" class="placeholder">フォルダ内に .txt ファイルが見つかりませんでした。</td></tr>';
         return;
@@ -657,6 +1029,7 @@
         if (filter && !item.file.toLowerCase().includes(filter) && !item.label.toLowerCase().includes(filter)) {
           return;
         }
+        state.visibleIndices.push(idx);
         visibleCount++;
         const tr = document.createElement("tr");
         tr.dataset.idx = String(idx);
@@ -692,23 +1065,26 @@
         const tdHandle = document.createElement("td");
         tdHandle.innerHTML = '<span class="drag-handle" title="ドラッグして並び替え">⋮⋮</span>';
 
-        // Checkbox
+        // Checkbox (click supports Shift+click range toggle)
         const tdCheck = document.createElement("td");
         const cb = document.createElement("input");
         cb.type = "checkbox";
+        cb.className = "row-check";
         cb.checked = item.selected;
-        cb.addEventListener("change", () => {
-          item.selected = cb.checked;
-          tr.classList.toggle("unselected", !item.selected);
-          syncMasterCheck();
-          schedulePreview(100);
+        cb.addEventListener("click", (e) => {
+          toggleItemRange(idx, cb.checked, e.shiftKey);
         });
         tdCheck.appendChild(cb);
 
-        // Filename
+        // Filename (click also toggles checkbox, Shift+click toggles range)
         const tdName = document.createElement("td");
         tdName.className = "fname";
         tdName.textContent = item.file;
+        tdName.title = "クリックでON/OFF、Shift+クリックで範囲一括ON/OFF";
+        tdName.addEventListener("click", (e) => {
+          if (e.shiftKey) e.preventDefault();
+          toggleItemRange(idx, !item.selected, e.shiftKey);
+        });
 
         // Label / group
         const tdLabel = document.createElement("td");
@@ -814,12 +1190,17 @@
         const res = await postJson("/api/scan", { folder: folderPath });
         state.dataDir = res.data_dir;
         state.svgDir = res.svg_dir;
+        state.configDir = res.config_dir || "";
+        state.configLists = res.config_lists || [];
         state.items = res.items;
+        state.lastAnchorFile = null;
         state.resolvedColors = {};
         $("folderInput").value = res.data_dir;
         $("svgDirInput").value = res.svg_dir;
         $("folderSummary").textContent =
-          `${res.file_count} 件の .txt` + (res.has_list_txt ? " (list.txt 反映済み)" : "");
+          `${res.file_count} 件の .txt` +
+          (state.configLists.length ? ` / config: ${state.configLists.length} 件` : "");
+        updateConfigPresetUI();
         renderFileTable();
         await updatePreview();
       } catch (err) {
@@ -867,20 +1248,46 @@
     });
 
     $("selectVisibleBtn").addEventListener("click", () => {
-      const filter = $("filterInput").value.trim().toLowerCase();
-      state.items.forEach((item) => {
-        if (!filter || item.file.toLowerCase().includes(filter) || item.label.toLowerCase().includes(filter)) {
-          item.selected = true;
-        }
+      state.visibleIndices.forEach((idx) => {
+        state.items[idx].selected = true;
       });
-      renderFileTable();
+      syncRowSelectionDom();
+      schedulePreview(80);
+    });
+
+    $("deselectVisibleBtn").addEventListener("click", () => {
+      state.visibleIndices.forEach((idx) => {
+        state.items[idx].selected = false;
+      });
+      syncRowSelectionDom();
       schedulePreview(80);
     });
 
     $("clearVisibleBtn").addEventListener("click", () => {
       state.items.forEach((i) => { i.selected = false; });
-      renderFileTable();
+      syncRowSelectionDom();
       schedulePreview(80);
+    });
+
+    $("loadConfigListBtn").addEventListener("click", async () => {
+      const listName = $("configListSelect").value;
+      if (!state.dataDir || !listName) return;
+      setStatus(`config リストを読み込み中: ${listName}`);
+      try {
+        const res = await postJson("/api/load-list", {
+          data_dir: state.dataDir,
+          config_dir: state.configDir,
+          list_name: listName,
+        });
+        state.items = res.items;
+        state.lastAnchorFile = null;
+        if (res.outname) $("outnameInput").value = res.outname;
+        renderFileTable();
+        await updatePreview();
+        setStatus(`config リストを反映しました: ${res.list_path}`, "ok");
+      } catch (err) {
+        setStatus(err.message, "error");
+      }
     });
 
     $("groupSampleBtn").addEventListener("click", () => {
@@ -923,9 +1330,9 @@
     });
 
     [
-      "singleBlackCheck", "showLegendCheck", "xminInput", "xmaxInput",
+      "singleBlackCheck", "showLegendCheck", "showYaxisCheck", "xminInput", "xmaxInput",
       "normalizeSelect", "linewidthInput", "figwidthInput", "rowheightInput",
-      "decimateInput", "xlabelInput",
+      "decimateInput", "xlabelInput", "ylabelInput",
     ].forEach((id) => {
       const el = $(id);
       el.addEventListener(el.tagName === "INPUT" && el.type !== "checkbox" ? "input" : "change", () => schedulePreview(180));
@@ -942,10 +1349,15 @@
         setStatus("先にフォルダを読み込んでください", "error");
         return;
       }
-      setStatus("SVG を保存中...");
+      setStatus("SVG と config リストを保存中...");
       try {
-        const res = await postJson("/api/save-svg", buildPlotPayload());
-        setStatus(`保存しました: ${res.saved_path}`, "ok");
+        const res = await saveWithConfirm("/api/save-svg", buildPlotPayload());
+        if (!res) return;
+        if (res.config_lists) {
+          state.configLists = res.config_lists;
+          updateConfigPresetUI();
+        }
+        setStatus(`保存しました: ${res.saved_path} / ${res.list_path}`, "ok");
       } catch (err) {
         setStatus(err.message, "error");
       }
@@ -971,10 +1383,15 @@
         setStatus("先にフォルダを読み込んでください", "error");
         return;
       }
-      setStatus("list.txt を保存中...");
+      setStatus("config に list.txt を保存中...");
       try {
-        const res = await postJson("/api/save-list", buildPlotPayload());
-        setStatus(`list.txt を保存しました (${res.count} 行): ${res.saved_path}`, "ok");
+        const res = await saveWithConfirm("/api/save-list", buildPlotPayload());
+        if (!res) return;
+        if (res.config_lists) {
+          state.configLists = res.config_lists;
+          updateConfigPresetUI();
+        }
+        setStatus(`config リストを保存しました (${res.count} 行): ${res.saved_path}`, "ok");
       } catch (err) {
         setStatus(err.message, "error");
       }

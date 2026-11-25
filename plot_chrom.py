@@ -31,6 +31,8 @@ Lines starting with # are ignored.
 from __future__ import annotations
 
 import argparse
+import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -38,6 +40,7 @@ from typing import List, Optional, Tuple
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
+from matplotlib.ticker import AutoMinorLocator, FuncFormatter
 
 
 @dataclass(frozen=True)
@@ -66,6 +69,64 @@ def _default_svg_dir(data_dir: Path) -> Path:
     return data_dir / "svg"
 
 
+def default_config_dir(data_dir: Path) -> Path:
+    if data_dir.name.casefold() == "data":
+        return data_dir.parent / "config"
+    return data_dir / "config"
+
+
+def _resolve_data_dir_from_list(list_path: Path) -> Path:
+    parent = list_path.parent
+    if parent.name.casefold() == "config" and (parent.parent / "data").is_dir():
+        return parent.parent / "data"
+    return parent
+
+
+def discover_trace_specs(data_dir: Path) -> List[TraceSpec]:
+    if not data_dir.is_dir():
+        raise FileNotFoundError(f"Data directory not found: {data_dir}")
+    txt_files = sorted(
+        (
+            p
+            for p in data_dir.glob("*.txt")
+            if p.is_file() and p.name.casefold() != "list.txt"
+        ),
+        key=lambda p: p.name.casefold(),
+    )
+    if not txt_files:
+        raise FileNotFoundError(f"No .txt files found in: {data_dir}")
+    return [TraceSpec(path=p, label=p.stem) for p in txt_files]
+
+
+def write_config_list(
+    config_dir: Path,
+    outname: str,
+    entries: List[Tuple[Path, str, Optional[str]]],
+) -> Path:
+    config_dir.mkdir(parents=True, exist_ok=True)
+    list_path = config_dir / f"{outname}-list.txt"
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        newline="\r\n",
+        dir=config_dir,
+        prefix=list_path.name + ".",
+        suffix=".tmp",
+        delete=False,
+    ) as handle:
+        temp_path = Path(handle.name)
+        for path, label, color in entries:
+            fname = path.name
+            if color:
+                handle.write(f"{fname}\t{label}\t{color}\n")
+            elif label != path.stem:
+                handle.write(f"{fname}\t{label}\n")
+            else:
+                handle.write(f"{fname}\n")
+    os.replace(temp_path, list_path)
+    return list_path
+
+
 def resolve_io_paths(
     target: Optional[Path],
     list_arg: Optional[str],
@@ -75,7 +136,8 @@ def resolve_io_paths(
     run: Optional[str],
     script_path: Path,
     default_user: Optional[str] = None,
-) -> Tuple[Path, Path, Path]:
+    outname: Optional[str] = None,
+) -> Tuple[Path, Optional[Path], Path]:
     """Resolve (data_dir, list_path, out_dir) from CLI arguments."""
     explicit_out = output_dir.expanduser().resolve() if output_dir else None
 
@@ -88,7 +150,7 @@ def resolve_io_paths(
             if list_arg:
                 raise ValueError("Cannot specify --list when target is already a list file.")
             list_path = resolved
-            data_dir = resolved.parent
+            data_dir = _resolve_data_dir_from_list(list_path)
             out_dir = explicit_out or _default_svg_dir(data_dir)
             return data_dir, list_path, out_dir
 
@@ -99,10 +161,13 @@ def resolve_io_paths(
         else:
             data_dir = resolved
 
+        config_dir = default_config_dir(data_dir)
         if list_arg:
             candidate = Path(list_arg).expanduser()
             if candidate.is_absolute():
-                list_path = candidate.resolve()
+                list_path: Optional[Path] = candidate.resolve()
+            elif (config_dir / candidate).is_file():
+                list_path = (config_dir / candidate).resolve()
             elif (data_dir / candidate).is_file():
                 list_path = (data_dir / candidate).resolve()
             elif (resolved / candidate).is_file():
@@ -110,9 +175,16 @@ def resolve_io_paths(
             elif candidate.is_file():
                 list_path = candidate.resolve()
             else:
-                list_path = (data_dir / candidate).resolve()
+                list_path = (config_dir / candidate).resolve()
         else:
-            list_path = data_dir / "list.txt"
+            config_candidate = (config_dir / f"{outname}-list.txt") if outname else None
+            legacy_candidate = data_dir / "list.txt"
+            if config_candidate is not None and config_candidate.is_file():
+                list_path = config_candidate
+            elif legacy_candidate.is_file():
+                list_path = legacy_candidate
+            else:
+                list_path = None
 
         out_dir = explicit_out or _default_svg_dir(data_dir)
         return data_dir, list_path, out_dir
@@ -133,7 +205,7 @@ def resolve_io_paths(
 
     if list_arg:
         list_path = Path(list_arg).expanduser().resolve()
-        data_dir = list_path.parent
+        data_dir = _resolve_data_dir_from_list(list_path)
         out_dir = explicit_out or _default_svg_dir(data_dir)
         return data_dir, list_path, out_dir
 
@@ -277,6 +349,17 @@ def normalize_trace(t: np.ndarray, y: np.ndarray, mode: str) -> np.ndarray:
     raise ValueError(f"Unknown normalize mode: {mode}")
 
 
+def format_y_tick(val: float, max_val: float) -> str:
+    if abs(val) < 1e-12:
+        val = 0.0
+    if max_val >= 1000.0:
+        mantissa, exp = f"{val:.1E}".split("E")
+        return f"{mantissa}E {exp}"
+    if abs(val - round(val)) < 1e-9:
+        return str(int(round(val)))
+    return f"{val:.6g}"
+
+
 def plot_stacked(
     specs: List[TraceSpec],
     xmin: Optional[float],
@@ -290,6 +373,8 @@ def plot_stacked(
     out_path_svg: Path,
     out_path_png: Optional[Path] = None,
     dpi: int = 300,
+    ylabel: Optional[str] = None,
+    show_yaxis: bool = True,
 ) -> None:
     # --- 1st pass: load all traces and decide x-axis kind/range ---
     loaded: List[TraceData] = []
@@ -385,67 +470,63 @@ def plot_stacked(
     # label position near baseline (data coordinates)
     label_y = ymin + 0.02 * (ymax - ymin)
 
-    # --- 2nd pass: create figure and plot ---
+    # --- 3rd pass: create figure with continuous stacked Y-axis ---
     n = len(specs)
-    fig_height = max(1.5, n * row_height_in)
+    fig_height = max(1.8, n * row_height_in)
+    y_span = ymax - ymin
+    row_step_y = y_span * 1.15
+    total_ymin = ymin
+    total_ymax = (n - 1) * row_step_y + ymax
+    y_title = ylabel or (
+        "Intensity (cps)" if normalize == "none" else f"Normalized intensity ({normalize})"
+    )
 
-    fig, axes = plt.subplots(
-        nrows=n,
+    fig, ax = plt.subplots(
+        nrows=1,
         ncols=1,
-        sharex=True,
         figsize=(fig_width_in, fig_height),
         constrained_layout=False,
     )
-    if n == 1:
-        axes = [axes]
 
-    for i, (ax, (spec, t, y)) in enumerate(zip(axes, processed)):
-        # ★色を黒に固定
-        ax.plot(t, y, linewidth=linewidth, color="black")
-
-        # ★全て同一Yスケール
-        ax.set_ylim(ymin, ymax)
-
-        # Minimal chromatogram look
-        ax.set_yticks([])
-        ax.spines["left"].set_visible(False)
-        ax.spines["right"].set_visible(False)
-        ax.spines["top"].set_visible(False)
-
-        # ★上段はx軸（バー/目盛り）を消す：最下段だけ残す
-        if i < n - 1:
-            ax.tick_params(axis="x", which="both", bottom=False, labelbottom=False, labelsize=16)
-            ax.spines["bottom"].set_visible(False)
-        else:
-            ax.tick_params(axis="x", which="both", bottom=True, labelbottom=True, labelsize=16)
-            ax.spines["bottom"].set_visible(True)
-            # ★x軸（Retention timeの棒）を少し下にずらして、クロマトと離す
-            ax.spines["bottom"].set_position(("outward", 6))  # 単位は points。6〜10 で好み調整
-            ax.tick_params(axis="x", pad=6)                   # 目盛り数字も少し下へ
-
-        # ★ラベルはベースライン付近（yはデータ座標、xは軸座標）に置く
+    for i, (spec, t, y) in enumerate(processed):
+        offset = (n - 1 - i) * row_step_y
+        ax.plot(t, y + offset, linewidth=linewidth, color="black")
         ax.text(
             1.01,
-            label_y,
+            offset + label_y,
             spec.label,
-            transform=ax.get_yaxis_transform(),  # x: axes fraction, y: data coords
+            transform=ax.get_yaxis_transform(),
             va="bottom",
             ha="left",
             fontsize=16,
         )
 
-    axes[-1].set_xlabel(xlabel, fontsize=18)
-    axes[-1].set_xlim(plot_xmin, plot_xmax)
+    ax.set_ylim(total_ymin, total_ymax)
+    ax.set_xlim(plot_xmin, plot_xmax)
+    ax.spines["right"].set_visible(False)
+    ax.spines["top"].set_visible(False)
 
-    fig.subplots_adjust(hspace=0.15)
-    
-    # ---- ここから追加：背景を完全透過にする ----
+    if show_yaxis:
+        ax.spines["left"].set_visible(True)
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: format_y_tick(v, total_ymax)))
+        ax.yaxis.set_minor_locator(AutoMinorLocator(2))
+        ax.tick_params(axis="y", which="major", labelsize=14, length=5)
+        ax.tick_params(axis="y", which="minor", length=3)
+        ax.set_ylabel(y_title, fontsize=17)
+        ax.tick_params(axis="x", which="both", bottom=True, labelbottom=True, labelsize=14, pad=4)
+    else:
+        ax.set_yticks([])
+        ax.spines["left"].set_visible(False)
+        ax.tick_params(axis="x", which="both", bottom=True, labelbottom=True, labelsize=16, pad=6)
+        ax.spines["bottom"].set_position(("outward", 6))
+
+    ax.set_xlabel(xlabel, fontsize=17)
+
+    # 背景を完全透過にする
     fig.patch.set_facecolor("none")
     fig.patch.set_alpha(0)
-
-    for ax in axes:
-        ax.set_facecolor("none")
-        ax.patch.set_alpha(0)
+    ax.set_facecolor("none")
+    ax.patch.set_alpha(0)
 
     out_path_svg.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path_svg, format="svg", bbox_inches="tight")
@@ -503,6 +584,8 @@ def main() -> None:
     ap.add_argument("--figwidth", type=float, default=9.0, help="Figure width (inch)")
     ap.add_argument("--rowheight", type=float, default=1.2, help="Height per trace row (inch)")
     ap.add_argument("--xlabel", default=None, help="X-axis label (default: auto-detected)")
+    ap.add_argument("--ylabel", default=None, help="Y-axis label (default: Intensity (cps))")
+    ap.add_argument("--no-yaxis", action="store_true", help="Hide the continuous left Y-axis")
     ap.add_argument("--outname", default="chromatogram", help="Output base name without extension")
     ap.add_argument("--png", action="store_true", help="Also save PNG for quick viewing")
 
@@ -517,8 +600,13 @@ def main() -> None:
             user=args.user,
             run=args.run,
             script_path=Path(__file__),
+            outname=args.outname,
         )
-        specs = read_list_file(list_path, data_dir=data_dir)
+        specs = (
+            read_list_file(list_path, data_dir=data_dir)
+            if list_path is not None
+            else discover_trace_specs(data_dir)
+        )
 
         out_svg = out_dir / f"{args.outname}.svg"
         out_png = out_dir / f"{args.outname}.png" if args.png else None
@@ -535,6 +623,14 @@ def main() -> None:
             xlabel=args.xlabel,
             out_path_svg=out_svg,
             out_path_png=out_png,
+            ylabel=args.ylabel,
+            show_yaxis=not args.no_yaxis,
+        )
+        config_dir = default_config_dir(data_dir)
+        out_list = write_config_list(
+            config_dir,
+            args.outname,
+            [(s.path, s.label, None) for s in specs],
         )
     except (FileNotFoundError, ValueError) as exc:
         raise SystemExit(f"Error: {exc}") from None
@@ -542,6 +638,7 @@ def main() -> None:
     print(f"Saved: {out_svg}")
     if out_png:
         print(f"Saved: {out_png}")
+    print(f"Saved: {out_list}")
 
 
 if __name__ == "__main__":

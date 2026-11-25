@@ -24,6 +24,7 @@ import tempfile
 import threading
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from typing import Literal
 import xml.etree.ElementTree as ET
 import zlib
 
@@ -37,6 +38,7 @@ DEFAULT_PEAK_BASELINE = "none"
 DEFAULT_PEAK_MIN_HEIGHT = 50.0
 DEFAULT_PEAK_MIN_AREA = 100.0
 DEFAULT_PEAK_MIN_POINTS = 3
+AUTO_PEAK_THRESHOLD_FRACTION = 0.05
 
 
 @dataclass(frozen=True)
@@ -84,6 +86,18 @@ def parse_target(text: str) -> Target:
 
     label = raw.replace(".", "").replace("+", "")
     return Target(float(value), label, raw)
+
+
+def parse_peak_threshold(text: str) -> float | Literal["auto"]:
+    if text.casefold() == "auto":
+        return "auto"
+    try:
+        value = float(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("expected a non-negative number or 'auto'") from exc
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError("expected a finite non-negative number")
+    return value
 
 
 def find_msconvert(explicit: str | None) -> Path:
@@ -679,7 +693,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        help="Output folder (default: FOLDER\\data)",
+        help="Output folder for XIC .txt files (default: FOLDER\\data)",
+    )
+    parser.add_argument(
+        "--peak-dir",
+        type=Path,
+        help="Output folder for -peak.txt files (default: FOLDER\\peak)",
     )
     parser.add_argument(
         "--msconvert",
@@ -698,7 +717,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--overwrite",
         action="store_true",
-        help="Replace existing XIC and peak text files and list.txt",
+        help="Replace existing XIC and peak text files",
     )
     parser.add_argument(
         "--workers",
@@ -713,10 +732,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Peak area baseline: none (default) or a line between endpoints",
     )
     parser.add_argument(
+        "-threshold",
+        "--threshold",
         "--peak-min-height",
-        type=float,
-        default=DEFAULT_PEAK_MIN_HEIGHT,
-        help=f"Minimum peak apex intensity for -peak.txt (default: {DEFAULT_PEAK_MIN_HEIGHT:g})",
+        dest="threshold",
+        type=parse_peak_threshold,
+        metavar="N|auto",
+        help="Write peak lists with minimum height N, or 5%% of the sample's maximum XIC intensity",
     )
     parser.add_argument(
         "--peak-min-area",
@@ -733,6 +755,12 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def default_peak_dir(output_dir: Path) -> Path:
+    if output_dir.name.casefold() == "data":
+        return output_dir.parent / "peak"
+    return output_dir / "peak"
+
+
 def process_wiff2(
     source: Path,
     output_dir: Path,
@@ -744,19 +772,26 @@ def process_wiff2(
     centroid: bool,
     overwrite: bool,
     buffer_logs: bool,
-    peak_min_height: float = DEFAULT_PEAK_MIN_HEIGHT,
+    peak_threshold: float | Literal["auto"] | None = None,
     peak_min_area: float = DEFAULT_PEAK_MIN_AREA,
     peak_min_points: int = DEFAULT_PEAK_MIN_POINTS,
     peak_baseline: str = DEFAULT_PEAK_BASELINE,
+    peak_dir: Path | None = None,
 ) -> tuple[int, str | None, list[str]]:
     logs: list[str] | None = [] if buffer_logs else None
-    expected_xic = [output_dir / f"{source.stem}-{t.label}.txt" for t in targets]
-    expected_peak = [
-        output_dir / f"{source.stem}-{t.label}{PEAK_SUFFIX}" for t in targets
-    ]
-    if not overwrite and all(
-        path.exists() for path in (*expected_xic, *expected_peak)
-    ):
+    xic_paths = {t: output_dir / f"{source.stem}-{t.label}.txt" for t in targets}
+    pending_xics = {
+        target: path for target, path in xic_paths.items() if overwrite or not path.exists()
+    }
+    pending_peaks: dict[Target, Path] = {}
+    if peak_threshold is not None:
+        resolved_peak_dir = peak_dir if peak_dir is not None else default_peak_dir(output_dir)
+        for target in targets:
+            path = resolved_peak_dir / f"{source.stem}-{target.label}{PEAK_SUFFIX}"
+            if overwrite or not path.exists():
+                pending_peaks[target] = path
+
+    if not pending_xics and not pending_peaks:
         msg = "  All requested outputs already exist, skipped"
         if logs is not None:
             logs.append(msg)
@@ -765,66 +800,52 @@ def process_wiff2(
         return 0, None, logs or []
 
     written = 0
-    # Fast path: if all XIC traces already exist and only -peak.txt is missing,
-    # compute peaks directly from existing XIC .txt files without re-running msconvert.
-    if not overwrite and all(path.exists() for path in expected_xic):
-        try:
-            for xic_path, peak_path in zip(expected_xic, expected_peak):
-                if peak_path.exists():
-                    continue
-                rows = read_trace(xic_path)
-                peaks = detect_peaks(
-                    rows,
-                    min_height=peak_min_height,
-                    min_area=peak_min_area,
-                    min_points=peak_min_points,
-                    baseline=peak_baseline,
-                )
-                written += int(write_peaks(peak_path, peaks, overwrite, log=logs))
-        except Exception as exc:
-            return written, str(exc), logs or []
-        return written, None, logs or []
-
+    traces: dict[Target, list[tuple[float, float]]] = {}
     try:
-        with tempfile.TemporaryDirectory(prefix="wiff2_xic_") as temp_name:
-            mzml_files = run_msconvert(
-                msconvert,
-                source,
-                Path(temp_name),
-                centroid,
-                mz_window=mz_window,
-                log=logs,
-            )
-            if len(mzml_files) != 1:
-                raise RuntimeError(
-                    f"Expected one mzML from {source.name}, got {len(mzml_files)}: "
-                    + ", ".join(p.name for p in mzml_files)
+        if pending_xics:
+            with tempfile.TemporaryDirectory(prefix="wiff2_xic_") as temp_name:
+                mzml_files = run_msconvert(
+                    msconvert, source, Path(temp_name), centroid, mz_window=mz_window, log=logs
                 )
-            traces = read_xics(
-                mzml_files[0],
-                targets,
-                tolerance_da,
-                tolerance_ppm,
-            )
-            for target, xic_path, peak_path in zip(
-                targets, expected_xic, expected_peak
-            ):
-                if xic_path.exists() and not overwrite:
-                    if peak_path.exists():
-                        continue
-                    rows = read_trace(xic_path)
+                if len(mzml_files) != 1:
+                    raise RuntimeError(
+                        f"Expected one mzML from {source.name}, got {len(mzml_files)}: "
+                        + ", ".join(p.name for p in mzml_files)
+                    )
+                converted = read_xics(
+                    mzml_files[0], list(pending_xics), tolerance_da, tolerance_ppm
+                )
+            for target, xic_path in pending_xics.items():
+                rows = converted[target]
+                if not rows:
+                    raise RuntimeError(
+                        f"No MS1 spectra with retention times found in {source.name}"
+                    )
+                written += int(write_trace(xic_path, rows, overwrite, log=logs))
+                traces[target] = rows
+
+        if peak_threshold is not None and pending_peaks:
+            # Use the XICs being delivered, including any already saved for this sample.
+            required_targets = xic_paths if peak_threshold == "auto" else pending_peaks
+            for target in required_targets:
+                if target not in traces:
+                    traces[target] = read_trace(xic_paths[target])
+
+            if peak_threshold == "auto":
+                maximum = max((y for trace in traces.values() for _, y in trace), default=0.0)
+                min_height = max(0.0, maximum) * AUTO_PEAK_THRESHOLD_FRACTION
+                msg = f"  Peak threshold (auto): {min_height:.8g}"
+                if logs is not None:
+                    logs.append(msg)
                 else:
-                    rows = traces[target]
-                    if not rows:
-                        raise RuntimeError(
-                            f"No MS1 spectra with retention times found in {source.name}"
-                        )
-                    written += int(write_trace(xic_path, rows, overwrite, log=logs))
-                    if peak_path.exists() and not overwrite:
-                        continue
+                    print(msg, flush=True)
+            else:
+                min_height = peak_threshold
+
+            for target, peak_path in pending_peaks.items():
                 peaks = detect_peaks(
-                    rows,
-                    min_height=peak_min_height,
+                    traces[target],
+                    min_height=min_height,
                     min_area=peak_min_area,
                     min_points=peak_min_points,
                     baseline=peak_baseline,
@@ -852,9 +873,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.workers < 1:
         print("ERROR: --workers must be at least 1", file=sys.stderr)
         return 2
-    if args.peak_min_height < 0:
-        print("ERROR: --peak-min-height must be non-negative", file=sys.stderr)
-        return 2
     if args.peak_min_area < 0:
         print("ERROR: --peak-min-area must be non-negative", file=sys.stderr)
         return 2
@@ -866,6 +884,11 @@ def main(argv: list[str] | None = None) -> int:
         args.output_dir.expanduser().resolve()
         if args.output_dir
         else folder / "data"
+    )
+    peak_dir = (
+        args.peak_dir.expanduser().resolve()
+        if args.peak_dir
+        else default_peak_dir(output_dir)
     )
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -891,6 +914,9 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"Input:      {folder}")
     print(f"Output:     {output_dir}")
+    if args.threshold is not None:
+        print(f"Peaks:      {peak_dir}")
+        print(f"Threshold:  {args.threshold}")
     print(f"msconvert:  {msconvert}")
     print("Targets:    " + ", ".join(t.display for t in args.targets))
     if args.tolerance_ppm is not None:
@@ -917,10 +943,11 @@ def main(argv: list[str] | None = None) -> int:
                 centroid=args.centroid,
                 overwrite=args.overwrite,
                 buffer_logs=False,
-                peak_min_height=args.peak_min_height,
+                peak_threshold=args.threshold,
                 peak_min_area=args.peak_min_area,
                 peak_min_points=args.peak_min_points,
                 peak_baseline=args.peak_baseline,
+                peak_dir=peak_dir,
             )
             written += file_written
             if error is not None:
@@ -943,10 +970,11 @@ def main(argv: list[str] | None = None) -> int:
                     centroid=args.centroid,
                     overwrite=args.overwrite,
                     buffer_logs=True,
-                    peak_min_height=args.peak_min_height,
+                    peak_threshold=args.threshold,
                     peak_min_area=args.peak_min_area,
                     peak_min_points=args.peak_min_points,
                     peak_baseline=args.peak_baseline,
+                    peak_dir=peak_dir,
                 ): source
                 for source in files
             }
@@ -963,7 +991,6 @@ def main(argv: list[str] | None = None) -> int:
                         failures += 1
                         print(f"  ERROR: {error}", file=sys.stderr, flush=True)
 
-    write_list_file(output_dir, args.overwrite)
     print(f"Finished: {written} file(s) written, {failures} WIFF2 failure(s)")
     return 1 if failures else 0
 

@@ -13,6 +13,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from wiff2_xic import parse_peak_threshold
+
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 WIFF2_XIC_SCRIPT = SCRIPT_DIR / "wiff2_xic.py"
@@ -35,7 +37,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--data-dir",
         type=Path,
         default=None,
-        help=r"Folder for extracted XIC .txt and list.txt (default: <folder>\data)",
+        help=r"Folder for extracted XIC .txt files (default: <folder>\data)",
+    )
+    parser.add_argument(
+        "--peak-dir",
+        type=Path,
+        default=None,
+        help=r"Folder for extracted -peak.txt files (default: <folder>\peak)",
     )
     parser.add_argument(
         "--svg-dir",
@@ -92,7 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
     xic.add_argument(
         "--overwrite",
         action="store_true",
-        help="Replace existing XIC .txt files and list.txt",
+        help="Replace existing XIC .txt files and any requested peak lists",
     )
     xic.add_argument(
         "--workers",
@@ -107,10 +115,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Peak area baseline: none (default) or a line between endpoints",
     )
     xic.add_argument(
+        "-threshold",
+        "--threshold",
         "--peak-min-height",
-        type=float,
-        default=None,
-        help="Minimum peak apex intensity for -peak.txt",
+        dest="threshold",
+        type=parse_peak_threshold,
+        metavar="N|auto",
+        help="Write peak lists with minimum height N, or 5%% of the sample's maximum XIC intensity",
     )
     xic.add_argument(
         "--peak-min-area",
@@ -172,8 +183,11 @@ def build_xic_command(
     args: argparse.Namespace,
     folder: Path,
     data_dir: Path,
+    peak_dir: Path | None = None,
 ) -> list[str]:
     cmd = [sys.executable, str(WIFF2_XIC_SCRIPT), str(folder), "--output-dir", str(data_dir)]
+    if peak_dir is not None:
+        cmd += ["--peak-dir", str(peak_dir)]
     if args.targets:
         cmd += ["--targets", *args.targets]
     if args.tolerance_da is not None:
@@ -192,8 +206,8 @@ def build_xic_command(
         cmd += ["--workers", str(args.workers)]
     if args.peak_baseline is not None:
         cmd += ["--peak-baseline", args.peak_baseline]
-    if args.peak_min_height is not None:
-        cmd += ["--peak-min-height", str(args.peak_min_height)]
+    if args.threshold is not None:
+        cmd += ["-threshold", str(args.threshold)]
     if args.peak_min_area is not None:
         cmd += ["--peak-min-area", str(args.peak_min_area)]
     if args.peak_min_points is not None:
@@ -240,26 +254,44 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     data_dir = args.data_dir.expanduser().resolve() if args.data_dir else (folder / "data")
+    peak_dir = args.peak_dir.expanduser().resolve() if args.peak_dir else None
     svg_dir = args.svg_dir.expanduser().resolve() if args.svg_dir else (folder / "svg")
 
     xic_exit = 0
     if not args.skip_xic:
         print("=== [1/2] Extracting XIC traces (wiff2_xic.py) ===", flush=True)
-        xic_cmd = build_xic_command(args, folder, data_dir)
+        xic_cmd = build_xic_command(args, folder, data_dir, peak_dir)
         xic_exit = subprocess.run(xic_cmd, check=False).returncode
         if xic_exit != 0:
-            list_path = Path(args.list).expanduser() if args.list else (data_dir / "list.txt")
-            if not list_path.is_absolute():
-                list_path = data_dir / list_path
-            if args.continue_on_xic_error and list_path.is_file():
+            has_plot_input = False
+            if args.list:
+                list_path = Path(args.list).expanduser()
+                if not list_path.is_absolute():
+                    config_dir = (
+                        data_dir.parent / "config"
+                        if data_dir.name.casefold() == "data"
+                        else data_dir / "config"
+                    )
+                    list_path = (
+                        config_dir / list_path
+                        if (config_dir / list_path).is_file()
+                        else data_dir / list_path
+                    )
+                has_plot_input = list_path.is_file()
+            else:
+                has_plot_input = any(
+                    p.is_file() and p.name.casefold() != "list.txt"
+                    for p in data_dir.glob("*.txt")
+                )
+            if args.continue_on_xic_error and has_plot_input:
                 print(
                     "WARNING: wiff2_xic.py finished with errors; continuing to plot "
-                    f"using {list_path}.",
+                    f"using files in {data_dir}.",
                     file=sys.stderr,
                     flush=True,
                 )
             else:
-                if list_path.is_file():
+                if has_plot_input:
                     print(
                         "HINT: Partial outputs exist. Pass --continue-on-xic-error or "
                         "--skip-xic to plot them anyway.",
