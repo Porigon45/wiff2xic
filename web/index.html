@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chromatogram SVG Builder</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand">Chromatogram SVG Builder</div>
+      <span class="privacy-badge" title="ファイルはブラウザ内だけで処理され、サーバーには送信されません">完全ローカル処理</span>
+      <div class="folder-bar">
+        <div id="folderDisplay" class="folder-display">フォルダ未選択（ドラッグ＆ドロップ可）</div>
+        <button id="openPickerBtn" type="button" class="primary" title="Chrome / Edge では svg/ と config/ への直接保存が可能">フォルダを開く</button>
+        <button id="openFallbackBtn" type="button" title="全ブラウザ対応（読込専用・保存はダウンロード）">フォルダ読込 (互換)</button>
+        <button id="openFilesBtn" type="button" title="個別の .txt ファイルを追加選択">.txt を選択</button>
+        <input id="dirFallbackInput" class="sr-only-input" type="file" webkitdirectory multiple />
+        <input id="filesFallbackInput" class="sr-only-input" type="file" accept=".txt" multiple />
+      </div>
+    </header>
+
+    <main>
+      <!-- Left panel: file selection, overlay, colors, plot settings -->
+      <section class="panel" id="leftPanel">
+        <div class="panel-header">
+          <span class="panel-title">ファイル選択・重ね合わせ設定</span>
+          <span id="folderSummary" class="panel-meta">未読み込み</span>
+        </div>
+
+        <div class="left-controls">
+          <div class="row">
+            <span style="font-size:12px; font-weight:600;">重ね合わせ:</span>
+            <div class="mode-group" id="overlayModeGroup">
+              <label><input type="radio" name="overlayMode" value="none" />重ねない</label>
+              <label class="active"><input type="radio" name="overlayMode" value="group" checked />ラベルで重ねる</label>
+              <label><input type="radio" name="overlayMode" value="all" />すべて重ねる</label>
+            </div>
+            <input id="allOverlayLabel" type="text" value="Overlay" placeholder="全体ラベル" style="width:110px; display:none;" />
+          </div>
+
+          <div class="row">
+            <input id="filterInput" type="text" placeholder="ファイル名で絞り込み (例: 330060)" style="flex:1; min-width:140px;" />
+            <button id="selectVisibleBtn" type="button" class="small">表示中を全選択</button>
+            <button id="deselectVisibleBtn" type="button" class="small">表示中を解除</button>
+            <button id="clearVisibleBtn" type="button" class="small">全解除</button>
+            <button id="groupSampleBtn" type="button" class="small" title="末尾の -330060 等を除いた試料名でラベルを統一">試料名でグループ</button>
+            <button id="groupMzBtn" type="button" class="small" title="末尾の -330060 等 (m/z) でラベルを統一">m/zでグループ</button>
+            <button id="resetLabelsBtn" type="button" class="small">ラベル初期化</button>
+          </div>
+
+          <div class="row">
+            <button id="shuffleColorsBtn" type="button" class="small">未指定色を再ランダム</button>
+            <button id="clearColorsBtn" type="button" class="small">色指定を全て自動に戻す</button>
+            <label class="inline"><input id="singleBlackCheck" type="checkbox" />単一トレースは黒</label>
+            <label class="inline"><input id="showLegendCheck" type="checkbox" checked />重ね描き凡例を表示</label>
+            <label class="inline"><input id="showYaxisCheck" type="checkbox" checked />縦軸 (Intensity) 表示</label>
+            <span class="hint-badge">Shift+クリックで範囲一括ON/OFF</span>
+          </div>
+
+          <div class="row" id="configPresetRow" style="display:none;">
+            <span style="font-size:12px; color:var(--muted);">config 読込:</span>
+            <select id="configListSelect" style="flex:1; min-width:160px;"></select>
+            <button id="loadConfigListBtn" type="button" class="small">選択リストを反映</button>
+          </div>
+        </div>
+
+        <div class="file-list-wrap">
+          <table class="file-table">
+            <thead>
+              <tr>
+                <th style="width:24px;"></th>
+                <th style="width:28px;"><input id="masterCheck" type="checkbox" title="全選択/解除" /></th>
+                <th>ファイル名</th>
+                <th style="width:32%;">ラベル / グループ</th>
+                <th style="width:116px;">色（未指定=自動）</th>
+                <th style="width:52px;">順序</th>
+              </tr>
+            </thead>
+            <tbody id="fileTableBody">
+              <tr>
+                <td colspan="6" class="placeholder">
+                  上の「フォルダを開く」から実験フォルダ（または <code>data</code> フォルダ）を選択するか、<br />
+                  <code>.txt</code> ファイルをここへドラッグ＆ドロップしてください。
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="settings-grid">
+          <div class="field">
+            <label for="xminInput">tmin / xmin</label>
+            <input id="xminInput" type="number" step="any" placeholder="自動 (0)" />
+          </div>
+          <div class="field">
+            <label for="xmaxInput">tmax / xmax</label>
+            <input id="xmaxInput" type="number" step="any" placeholder="自動 (10)" />
+          </div>
+          <div class="field">
+            <label for="normalizeSelect">正規化</label>
+            <select id="normalizeSelect">
+              <option value="none">none (生強度)</option>
+              <option value="max">max (最大=1)</option>
+              <option value="area">area (面積=1)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="linewidthInput">線幅</label>
+            <input id="linewidthInput" type="number" step="0.2" min="0.2" value="2.0" />
+          </div>
+          <div class="field">
+            <label for="figwidthInput">幅 (inch)</label>
+            <input id="figwidthInput" type="number" step="0.5" min="3" max="30" value="9.0" />
+          </div>
+          <div class="field">
+            <label for="rowheightInput">1段の高さ (inch)</label>
+            <input id="rowheightInput" type="number" step="0.1" min="0.5" max="10" value="1.2" />
+          </div>
+          <div class="field">
+            <label for="decimateInput">間引き (N点ごと)</label>
+            <input id="decimateInput" type="number" step="1" min="1" value="1" />
+          </div>
+          <div class="field">
+            <label for="xlabelInput">X軸ラベル</label>
+            <input id="xlabelInput" type="text" placeholder="自動判定" />
+          </div>
+          <div class="field">
+            <label for="ylabelInput">Y軸ラベル</label>
+            <input id="ylabelInput" type="text" placeholder="自動 (Intensity (cps))" />
+          </div>
+        </div>
+      </section>
+
+      <!-- Right panel: live preview & save controls -->
+      <section class="panel">
+        <div class="panel-header">
+          <span class="panel-title">出力前プレビュー（透過 SVG）</span>
+          <div class="row">
+            <label class="inline"><input id="checkerBgCheck" type="checkbox" checked />透過チェッカー背景</label>
+            <button id="refreshPreviewBtn" type="button" class="small">プレビュー更新</button>
+          </div>
+        </div>
+
+        <div id="previewStage" class="preview-stage checker">
+          <div id="previewWrapper" class="preview-wrapper">
+            <div id="previewContainer">
+              <div class="placeholder">
+                フォルダを読み込んでファイルを選択すると、ここに SVG プレビューが表示されます。
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="hoverTooltip" class="hover-tooltip"></div>
+
+        <div class="export-bar">
+          <label style="font-size:12px; color:var(--muted);">ファイル名:</label>
+          <input id="outnameInput" type="text" value="chromatogram-sum" style="width:180px;" />
+          <span style="font-size:12px; color:var(--muted);">.svg</span>
+          <button id="saveSvgBtn" type="button" class="success" title="svg\<ファイル名>.svg と config\<ファイル名>-list.txt を同時保存（非対応ブラウザではダウンロード）">SVG + list を保存</button>
+          <button id="downloadSvgBtn" type="button">SVG ダウンロード</button>
+          <button id="saveListBtn" type="button" title="config\<ファイル名>-list.txt を保存">config に list 保存</button>
+          <span id="saveModeNote" class="panel-meta" style="margin-left:auto;"></span>
+        </div>
+
+        <div class="status-bar">
+          <span id="statusText">準備完了</span>
+          <span id="metaText"></span>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
