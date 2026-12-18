@@ -474,6 +474,9 @@ def render_svg(payload: dict[str, Any]) -> dict[str, Any]:
 
     xmin = parse_opt_float("xmin")
     xmax = parse_opt_float("xmax")
+    ymax_override = parse_opt_float("ymax")
+    if ymax_override is not None and ymax_override <= 0:
+        raise ValueError("Intensity 上限 (ymax) は 0 より大きい値を指定してください。")
     color_seed_raw = payload.get("color_seed")
     color_seed = int(color_seed_raw) if color_seed_raw is not None else None
 
@@ -600,7 +603,7 @@ def render_svg(payload: dict[str, Any]) -> dict[str, Any]:
         )
 
     ymin = global_ymin * 1.02 if global_ymin < 0 else 0.0
-    ymax = global_ymax * 1.02 if global_ymax > 0 else 1.0
+    ymax = ymax_override if ymax_override is not None else (global_ymax * 1.02 if global_ymax > 0 else 1.0)
     if not math.isfinite(ymax) or ymax <= ymin:
         ymax = ymin + 1.0
 
@@ -805,6 +808,7 @@ def render_svg(payload: dict[str, Any]) -> dict[str, Any]:
         "trace_count": len(loaded),
         "xmin": plot_xmin,
         "xmax": plot_xmax,
+        "ymax": ymax,
         "xlabel": xlabel,
         "hover_meta": {
             "pad_left": round(pad_left, 3),

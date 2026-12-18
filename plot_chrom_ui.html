@@ -562,6 +562,10 @@
             <input id="xmaxInput" type="number" step="any" placeholder="自動 (10)" />
           </div>
           <div class="field">
+            <label for="ymaxInput">Intensity上限 (ymax)</label>
+            <input id="ymaxInput" type="number" step="any" min="0" placeholder="自動" title="1段あたりの縦軸最大値。小さいピークを拡大したいときに指定" />
+          </div>
+          <div class="field">
             <label for="normalizeSelect">正規化</label>
             <select id="normalizeSelect">
               <option value="none">none (生強度)</option>
@@ -716,6 +720,7 @@
         show_yaxis: $("showYaxisCheck").checked,
         xmin: $("xminInput").value,
         xmax: $("xmaxInput").value,
+        ymax: $("ymaxInput").value,
         normalize: $("normalizeSelect").value,
         linewidth: parseFloat($("linewidthInput").value || "2.0"),
         figwidth: parseFloat($("figwidthInput").value || "9.0"),
@@ -956,7 +961,7 @@
         updateColorSwatches();
         const ms = Math.round(performance.now() - t0);
         $("metaText").textContent =
-          `選択: ${res.trace_count} トレース / ${res.row_count} 段 / X: ${res.xmin}～${res.xmax} (${ms} ms)`;
+          `選択: ${res.trace_count} トレース / ${res.row_count} 段 / X: ${res.xmin}～${res.xmax} / Y上限: ${formatNumber(res.ymax, 2)} (${ms} ms)`;
         setStatus("プレビュー更新完了", "ok");
       } catch (err) {
         setStatus(err.message, "error");
@@ -1330,7 +1335,7 @@
     });
 
     [
-      "singleBlackCheck", "showLegendCheck", "showYaxisCheck", "xminInput", "xmaxInput",
+      "singleBlackCheck", "showLegendCheck", "showYaxisCheck", "xminInput", "xmaxInput", "ymaxInput",
       "normalizeSelect", "linewidthInput", "figwidthInput", "rowheightInput",
       "decimateInput", "xlabelInput", "ylabelInput",
     ].forEach((id) => {

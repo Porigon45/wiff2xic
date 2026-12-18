@@ -88,6 +88,7 @@ function buildPlotOptions() {
     show_yaxis: $("showYaxisCheck").checked,
     xmin: $("xminInput").value,
     xmax: $("xmaxInput").value,
+    ymax: $("ymaxInput").value,
     normalize: $("normalizeSelect").value,
     linewidth: parseFloat($("linewidthInput").value || "2.0"),
     figwidth: parseFloat($("figwidthInput").value || "9.0"),
@@ -310,7 +311,7 @@ function updatePreview() {
     updateColorSwatches();
     const ms = Math.round(performance.now() - t0);
     $("metaText").textContent =
-      `選択: ${res.trace_count} トレース / ${res.row_count} 段 / X: ${res.xmin}～${res.xmax} (${ms} ms)`;
+      `選択: ${res.trace_count} トレース / ${res.row_count} 段 / X: ${res.xmin}～${res.xmax} / Y上限: ${formatNumber(res.ymax, 2)} (${ms} ms)`;
     setStatus("プレビュー更新完了", "ok");
   } catch (err) {
     setStatus(err.message, "error");
@@ -703,7 +704,7 @@ $("loadConfigListBtn").addEventListener("click", () => {
 });
 
 [
-  "singleBlackCheck", "showLegendCheck", "showYaxisCheck", "xminInput", "xmaxInput",
+  "singleBlackCheck", "showLegendCheck", "showYaxisCheck", "xminInput", "xmaxInput", "ymaxInput",
   "normalizeSelect", "linewidthInput", "figwidthInput", "rowheightInput",
   "decimateInput", "xlabelInput", "ylabelInput",
 ].forEach((id) => {

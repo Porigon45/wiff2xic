@@ -393,6 +393,10 @@ export function renderChromatogramSvg(options, chromMap) {
   };
   const xmin = parseOptFloat(options.xmin);
   const xmax = parseOptFloat(options.xmax);
+  const ymaxOverride = parseOptFloat(options.ymax);
+  if (ymaxOverride !== null && ymaxOverride <= 0) {
+    throw new Error("Intensity 上限 (ymax) は 0 より大きい値を指定してください。");
+  }
   const colorSeed = options.color_seed !== undefined && options.color_seed !== null
     ? Number(options.color_seed)
     : null;
@@ -542,7 +546,7 @@ export function renderChromatogramSvg(options, chromMap) {
   }
 
   const ymin = globalYmin < 0 ? globalYmin * 1.02 : 0.0;
-  let ymax = globalYmax > 0 ? globalYmax * 1.02 : 1.0;
+  let ymax = ymaxOverride !== null ? ymaxOverride : (globalYmax > 0 ? globalYmax * 1.02 : 1.0);
   if (!Number.isFinite(ymax) || ymax <= ymin) ymax = ymin + 1.0;
 
   // Layout geometry (1 pt = 1/72 in)
@@ -731,6 +735,7 @@ export function renderChromatogramSvg(options, chromMap) {
     trace_count: loaded.length,
     xmin: plotXmin,
     xmax: plotXmax,
+    ymax,
     xlabel,
     hover_meta: {
       pad_left: padLeft,
